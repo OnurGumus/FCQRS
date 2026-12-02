@@ -17,8 +17,9 @@ OUTPUT = ROOT / 'output'
 CONFIG = json.loads((ROOT / '.livedocs/config.json').read_text())
 PROJECTS = [str(ROOT / project) for project in CONFIG['projects']]
 CONTEXTS = ROOT / '.livedocs/contexts'
-# The sidebar labels of the two tutorial tracks, by folder.
-SECTION_LABELS = {'tutorial': 'Tutorial: CQRS', 'workflow-tutorial': 'Tutorial: Workflows'}
+# The sidebar labels of the tutorial tracks and the domain modeling section, by folder.
+SECTION_LABELS = {'tutorial': 'Tutorial: CQRS', 'workflow-tutorial': 'Tutorial: Workflows',
+                  'modeling': 'Domain modeling'}
 EXAMPLES_PROJECT = ROOT / '.livedocs/examples/Examples.fsproj'
 VERSION = ET.parse(PROJECTS[0]).findtext('.//Version')
 FSHARP_FENCE = re.compile(r'^```fsharp([^\n]*)\n(.*?)^```', re.M | re.S)

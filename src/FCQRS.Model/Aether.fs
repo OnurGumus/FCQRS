@@ -50,6 +50,8 @@ module Compose =
         static member (>->)(Lens, (f, t): Epimorphism<'b, 'c>) =
             fun ((g, s): Lens<'a, 'b>) -> (fun a -> f (g a)), (fun c a -> s (t c) a): Prism<'a, 'c>
 
+        /// Compose two ValidatedLens instances. A plain outer Lens must be lifted first with
+        /// Lens.toValidated: `Lens.toValidated name_ >-> ShortString.Value_`.
         static member (>->)(Lens, validatedLens: ValidatedLens<'b, 'c, 'e>) =
             fun (vLens: ValidatedLens<'a, 'b, 'e>) ->
                 let (g1, s1) = vLens
@@ -61,7 +63,9 @@ module Compose =
 
                 (get, set): ValidatedLens<'a, 'c, 'e>
 
-        /// Compose a Lens with an AsyncValidatedLens.
+        /// Compose two AsyncValidatedLens instances. A plain outer Lens must be lifted first with
+        /// Lens.toValidated and Lens.toAsyncValidated, or composed with
+        /// AsyncValidatedLens.composeLensAsyncValidated.
         static member (>->)(Lens, asyncValidatedLens: AsyncValidatedLens<'b, 'c, 'e>) =
             fun (aLens: AsyncValidatedLens<'a, 'b, 'e>) ->
                 let (g1, s1) = aLens

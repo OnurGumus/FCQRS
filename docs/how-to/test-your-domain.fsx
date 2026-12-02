@@ -2,7 +2,7 @@
 ---
 title: Test your domain
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 17
 ---
 *)

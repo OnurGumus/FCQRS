@@ -2715,6 +2715,7 @@ let main argv =
                 WorkflowTests.tests
                 WorkflowTestHarnessTests.tests
                 FreeMonadTests.tests
+                ModelTests.tests
                 ReservationTests.tests
                 ScheduleTests.tests
                 WorkflowLoggingTests.tests

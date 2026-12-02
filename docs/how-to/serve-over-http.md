@@ -1,7 +1,7 @@
 ---
 title: Serve an aggregate over HTTP
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 24
 ---
 

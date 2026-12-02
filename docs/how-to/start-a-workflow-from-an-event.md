@@ -1,7 +1,7 @@
 ---
 title: Start a workflow from an aggregate event
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 13
 ---
 

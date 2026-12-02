@@ -1,5 +1,20 @@
 # Changelog
 
+## 6.3.0 (FCQRS.Model)
+
+- **`Validator.Trim` works with any error type.** It required string errors, so a validator of
+  `ModelError` or of your own union could not call it. A null string is left for the next rule to
+  refuse instead of raising `NullReferenceException`.
+- **An error recorded under a field name that already has one is added to its list.** It replaced
+  the earlier error. Code that tests one name twice, or reads a one-element list, now sees every
+  error.
+- **`Validator.To` no longer writes to the console.** A conversion that raised printed the
+  exception and its stack trace. It still records the given error.
+- **`Validator.Field`** records the errors of a value validated elsewhere, such as by
+  `ValueLens.TryCreate`, under a field name, and follows `fast`.
+- New documentation section, "Domain modeling": FCQRS.Model on its own, from constrained values to
+  lenses, with the program `samples/modeling/fsharp`.
+
 ## 7.6.0 (FCQRS core) and 7.16.0 (FCQRS.Workflows)
 
 - **Oracle works, including projections and schedules.** `ProjectionSqlDialect.Oracle` runs

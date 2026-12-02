@@ -1,7 +1,7 @@
 ---
 title: Read your writes
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 5
 ---
 

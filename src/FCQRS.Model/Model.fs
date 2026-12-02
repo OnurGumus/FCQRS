@@ -42,8 +42,8 @@ type ValueLens =
     static member inline Value<'Wrapped, 'Inner when ValueLensType<'Wrapped, 'Inner>>(this: 'Wrapped) =
         fst 'Wrapped.Value_ this
 
-    /// Converts inner value ToString
-
+    /// Converts the inner value with ToString, for a type whose lens returns no Result. The types
+    /// FCQRS.Model defines also override ToString, so `string value` works for every one of them.
     static member inline ToString<'Wrapped, 'Inner when 'Inner: not null and ValueLensType<'Wrapped, 'Inner>>(this: 'Wrapped) =
         (ValueLens.Value this).ToString()
 
@@ -54,6 +54,8 @@ type ValueLens =
         (Optic.set 'Wrapped.Value_ (ValueLens.Value this) this).IsOk
 
     /// Creates a Result type depending the outcome of validation.
+    /// The setter of Value_ receives Unchecked.defaultof<'Wrapped> as its second argument, so it
+    /// must build the value from the inner value alone.
     static member inline TryCreate<'Wrapped, 'Inner, 'Error when ValueLensResultType<'Wrapped, 'Inner, 'Error>>
         (innerValue: 'Inner)
         =

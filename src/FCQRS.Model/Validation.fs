@@ -62,7 +62,36 @@ and Validator<'E when 'E: not null>(all) =
         if not hasError then
             hasError <- true
 
-        errors <- Map.add name [ error ] errors
+        // Append, so a key tested more than once keeps every error recorded for it.
+        errors <-
+            errors
+            |> Map.change name (function
+                | Some existing -> Some(existing @ [ error ])
+                | None -> Some [ error ])
+
+    /// Records under name the errors of a value validated elsewhere, such as by
+    /// ValueLens.TryCreate, and returns the value: `input.Email |> ValueLens.TryCreate |> t.Field "email"`.
+    /// A failed value returns Unchecked.defaultof<'T>. It never leaves `all` or `fast`, because the
+    /// failure makes them return Error, but the code that builds the result must not call it.
+    /// Under `fast`, only the first error of the first failed value is recorded. An `Error []` is
+    /// recorded as the name with an empty list, so the result is still Error.
+    member x.Field (name: string) (result: Result<'T, 'E list>) : 'T =
+        match result with
+        | Ok value -> value
+        | Error fieldErrors ->
+            if all then
+                for error in fieldErrors do
+                    x.PushError name error
+            elif not hasError then
+                match fieldErrors with
+                | first :: _ -> x.PushError name first
+                | [] -> ()
+
+            if not hasError then
+                hasError <- true
+                errors <- Map.add name [] errors
+
+            Unchecked.defaultof<'T>
 
     member x.Test name (value: 'T) : FieldInfo<'T, 'T, 'E> =
         if not all && hasError then
@@ -189,10 +218,11 @@ and Validator<'E when 'E: not null>(all) =
                 return if ret then Valid v else Invalid
             })
 
-    // Trim input value
-    member __.Trim(input: FieldInfo<'T, string, string>) =
+    /// Trims the value. It records no error, and leaves a null string for the next rule to refuse.
+    member __.Trim(input: FieldInfo<'T, string, 'E>) =
         match input.result with
-        | Valid value -> input.Replace(Valid <| value.Trim())
+        | Valid value when not (isNull (box value)) -> input.Replace(Valid <| value.Trim())
+        | Valid _ -> input
         | Invalid -> input
 
     /// Validate with `String.IsNullOrWhiteSpace`
@@ -236,14 +266,13 @@ and Validator<'E when 'E: not null>(all) =
     member x.Map fn =
         x.IsValidOpt<'T, 'T0, 'T1> (fn >> Valid) Unchecked.defaultof<'E>
 
-    /// Convert the input value by fn
-    /// if fn throws error then it will collect error
+    /// Converts the value with fn, such as a parse. If fn throws, the field records the given error
+    /// and the exception is discarded: `t.To Decimal.Parse NotADecimal`.
     member x.To fn =
         x.IsValidOpt<'T, 'T0, 'T1>(fun t ->
             try
                 fn t |> Valid
-            with exn ->
-                printfn "Validation Map error: \nfn: %A \nvalue: %A \nException: %s %s" fn t exn.Message exn.StackTrace
+            with _ ->
                 Invalid)
 
     /// Convert a synchronize validate pipe to asynchronize

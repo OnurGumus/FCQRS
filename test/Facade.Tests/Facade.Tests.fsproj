@@ -39,6 +39,7 @@
     <Compile Include="WorkflowTests.fs" />
     <Compile Include="WorkflowTestHarnessTests.fs" />
     <Compile Include="FreeMonadTests.fs" />
+    <Compile Include="ModelTests.fs" />
     <Compile Include="..\..\samples\reservations\fsharp\Reservation.fs" Link="Reservations\Reservation.fs" />
     <Compile Include="ReservationTests.fs" />
     <Compile Include="ScheduleTests.fs" />

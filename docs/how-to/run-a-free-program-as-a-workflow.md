@@ -1,7 +1,7 @@
 ---
 title: Run a free-monad program as a workflow
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 16
 ---
 

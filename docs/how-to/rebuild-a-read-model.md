@@ -1,7 +1,7 @@
 ---
 title: Rebuild a read model
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 19
 ---
 

@@ -93,6 +93,22 @@ and ships. Every step is a program you run, and every page shows each line of it
 10. [Feed orders from a stream](workflow-tutorial/feed-orders-from-a-stream.html): starting
     workflows from an Akka.Streams flow.
 
+## Model a domain without the runtime
+
+The package FCQRS.Model holds the value types, validation, and lenses that FCQRS uses, and depends on
+nothing else in FCQRS. The domain modeling section uses it alone, with no actor system or database,
+to open a bank account in the style of *Domain Modeling Made Functional*. It requires neither
+tutorial.
+
+1. [Values that are always valid](modeling/values-that-are-always-valid.html): single-case unions
+   with a private case and a validated lens.
+2. [Validate input](modeling/validate-input.html): an unchecked form, every error at once, and
+   `all` and `fast`.
+3. [Open an account as one function](modeling/open-an-account-as-a-function.html): an event,
+   dependencies passed as functions, and `Result` chains.
+4. [Change nested state with lenses](modeling/change-nested-state-with-lenses.html): lenses,
+   validated lenses, and prisms.
+
 ## When to use FCQRS
 
 FCQRS is useful when several callers can change the same data, decisions depend on history, or workflows

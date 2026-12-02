@@ -84,6 +84,7 @@ count = 0
 # Concept pages are checked only where they quote a sample.
 PAGES = [*sorted((ROOT / 'docs/how-to').glob('*')), *sorted((ROOT / 'docs/tutorial').glob('*')),
          *sorted((ROOT / 'docs/workflow-tutorial').glob('*')),
+         *sorted((ROOT / 'docs/modeling').glob('*')),
          *(page for page in sorted((ROOT / 'docs/concepts').glob('*.md')) if '<!-- sample:' in page.read_text())]
 for path in PAGES:
     if path.suffix not in {'.fsx', '.md'}:

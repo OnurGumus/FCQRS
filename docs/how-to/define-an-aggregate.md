@@ -1,7 +1,7 @@
 ---
 title: Define an aggregate
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 2
 ---
 

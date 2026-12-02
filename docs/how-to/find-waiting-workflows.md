@@ -1,7 +1,7 @@
 ---
 title: Find workflows that wait for a signal
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 11
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Apply only the newest change
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 12
 ---
 

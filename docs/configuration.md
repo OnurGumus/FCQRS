@@ -1,7 +1,7 @@
 ---
 title: Configuration
 category: Reference
-categoryindex: 6
+categoryindex: 7
 index: 2
 ---
 

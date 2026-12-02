@@ -1,7 +1,7 @@
 ---
 title: Write a workflow
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 8
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Dispatch a best-effort async effect
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 20
 ---
 

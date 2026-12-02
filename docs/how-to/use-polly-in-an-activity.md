@@ -1,7 +1,7 @@
 ---
 title: Use Polly inside an activity
 category: Apply
-categoryindex: 5
+categoryindex: 6
 index: 15
 ---
 
