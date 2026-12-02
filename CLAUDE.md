@@ -57,13 +57,12 @@ Good prose makes the example easier to reason about. It does not narrate the tea
   the previous step: `scripts/check-learning-snippets.py` fails otherwise. Steps 8 and 9 continue
   from the previous step's database. `scripts/check-orders.py` runs every step and checks the
   output its page shows. The track does not require the CQRS tutorial.
-- `docs/modeling/` ("Domain modeling") uses FCQRS.Model alone, with no actor system, in four steps
-  after *Domain Modeling Made Functional*: constrained values with validated lenses, validating an
-  unchecked form, a process as one function, and lenses. Its pages quote `samples/modeling/fsharp`,
-  which references the FCQRS.Model project, and load the published package with `#r`.
-  FsLiveDocs compiles their examples against the FCQRS.Model version that core's `paket.lock`
-  names, which can be older than that `#r`, so they use only API both versions have.
-  It is F# only: `ValueLens` needs a static `Value_` member of F# function types.
+- `docs/modeling/` ("Domain modeling") uses FCQRS.Model alone, with no actor system, in two
+  executable pages after *Domain Modeling Made Functional*. Each starts from plain F# types, shows
+  what they let through, and changes that with FCQRS.Model: constrained values, the `validation`
+  builder, and the process as one function; then validated lenses that run every level's rule on
+  a change. Every line of code is on the page; only the package reference and output checks are
+  hidden. It is F# only: `ValueLens` needs a static `Value_` member of F# function types.
 - `docs/concepts/` explains the underlying models and boundaries. Workflows span three pages:
   `workflows.md` (the model, recovery, failures as values, cancel, versioning),
   `workflow-steps.md` (signals, parallel steps, loops, children, commands, streams), and

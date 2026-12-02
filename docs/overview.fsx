@@ -97,17 +97,14 @@ and ships. Every step is a program you run, and every page shows each line of it
 
 The package FCQRS.Model holds the value types, validation, and lenses that FCQRS uses, and depends on
 nothing else in FCQRS. The domain modeling section uses it alone, with no actor system or database,
-to open a bank account in the style of *Domain Modeling Made Functional*. It requires neither
-tutorial.
+to model a bank account in the style of *Domain Modeling Made Functional*. Each step starts from
+plain F# types, shows what they let through, and changes that part with FCQRS.Model. It requires
+neither tutorial.
 
-1. [Values that are always valid](modeling/values-that-are-always-valid.html): single-case unions
-   with a private case and a validated lens.
-2. [Validate input](modeling/validate-input.html): an unchecked form, every error at once, and
-   `all` and `fast`.
-3. [Open an account as one function](modeling/open-an-account-as-a-function.html): an event,
-   dependencies passed as functions, and `Result` chains.
-4. [Change nested state with lenses](modeling/change-nested-state-with-lenses.html): lenses,
-   validated lenses, and prisms.
+1. [Open an account](modeling/open-an-account.html): types that check themselves, a form that
+   reports every mistake, and the process as one function.
+2. [Change nested data](modeling/change-nested-data.html): validated lenses that run every level's
+   rule on every change.
 
 ## When to use FCQRS
 

@@ -58,7 +58,7 @@ read-model rows are not three names for the same data.
 | Where should one business rule live? | [Aggregates and the write side](aggregates.html) |
 | How do projections, their progress, and query models differ? | [The read side](read-models.html) |
 | How does one request wait for the correct projection? | [Correlation IDs and read-your-writes](correlation-ids.html) |
-| How do I model values and validate input without the runtime? | [Domain modeling](../modeling/values-that-are-always-valid.html) |
+| How do I model values and validate input without the runtime? | [Domain modeling](../modeling/open-an-account.html) |
 | How do independent owners coordinate, and resume after a crash? | [Workflows](workflows.html) |
 | How does a workflow wait for a signal, run steps together, or call an aggregate? | [Workflow steps](workflow-steps.html) |
 | How do workflows start at due times? | [Schedules](schedules.html) |

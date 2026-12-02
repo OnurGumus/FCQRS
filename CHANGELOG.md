@@ -1,6 +1,9 @@
 # Changelog
 
-## 6.4.0 (FCQRS.Model)
+## 7.0.0 (FCQRS.Model)
+
+This release was meant to be 6.4.0 and breaks nothing: code built against 6.x builds and runs
+against it, and core's dependency on FCQRS.Model 6.1.0 or later accepts it.
 
 - **A `fieldValidation { }` computation expression.** Fields joined with `and!` are all checked, and
   their errors are collected in a map from field name to errors, the same type `all` returns. A
