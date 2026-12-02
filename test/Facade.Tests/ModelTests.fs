@@ -175,7 +175,7 @@ let builderTests =
     testList "validation builder" [
         test "and! collects every field" {
             let form (name: string) (city: string) : Result<ShortString * ShortString, FieldErrors<ModelError>> =
-                validation {
+                fieldValidation {
                     let! name = name |> ValueLens.TryCreate |> field "name"
                     and! city = city |> ValueLens.TryCreate |> field "city"
                     return name, city
@@ -192,7 +192,7 @@ let builderTests =
             let mutable ran = false
 
             let check a b =
-                validation {
+                fieldValidation {
                     let! a = Ok a |> field "a"
                     and! b = (if b > 0 then Ok b else Error [ "positive" ]) |> field "b"
 
@@ -214,7 +214,7 @@ let builderTests =
                 all (fun (t: Validator<string>) -> t.Test "phone" text |> t.NotBlank "blank" |> t.IsDigit "digits" |> t.End)
 
             let result =
-                validation {
+                fieldValidation {
                     let! phone = phone "x1"
                     and! name = Error [ "blank" ] |> field "name"
                     return phone, name

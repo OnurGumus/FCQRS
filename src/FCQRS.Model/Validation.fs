@@ -422,7 +422,7 @@ let singleAsync (tester: Validator<'E> -> Async<'T>) =
 type FieldErrors<'E> = Map<string, 'E list>
 
 /// Names the errors of a value validated elsewhere, such as by ValueLens.TryCreate, so that the
-/// `validation` builder can report them beside other fields':
+/// `fieldValidation` builder can report them beside other fields':
 /// `let! email = input.Email |> ValueLens.TryCreate |> field "email"`. An `Error []` stays an
 /// Error, with the name and an empty list.
 let field (name: string) (result: Result<'T, 'E list>) : Result<'T, FieldErrors<'E>> =
@@ -441,7 +441,7 @@ let mergeFieldErrors (first: FieldErrors<'E>) (second: FieldErrors<'E>) : FieldE
                 | None -> Some errors))
         first
 
-/// Builds the `validation` computation expression. Values joined with `and!` are all checked and
+/// Builds the `fieldValidation` computation expression. Values joined with `and!` are all checked and
 /// their errors collected; `let!` alone runs the rest only after an Ok, for a rule that needs an
 /// earlier value. Nothing in it is null: a failed field has no value to read.
 type ValidationBuilder() =
@@ -460,7 +460,8 @@ type ValidationBuilder() =
         | Ok _, Error errors -> Error errors
         | Error a, Error b -> Error(mergeFieldErrors a b)
 
-/// Validates several fields and reports every one that failed:
-/// `validation { let! a = ... and! b = ... return f a b }`. Its result has the same type as `all`'s,
+/// Validates several fields and reports every one that failed. Its name differs from
+/// FsToolkit.ErrorHandling's `validation`, whose errors are one list, so a file can open both:
+/// `fieldValidation { let! a = ... and! b = ... return f a b }`. Its result has the same type as `all`'s,
 /// so a field can also be a rule chain run with `all`.
-let validation = ValidationBuilder()
+let fieldValidation = ValidationBuilder()

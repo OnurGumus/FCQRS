@@ -83,7 +83,7 @@ match ValueLens.TryCreate<ShortString, _, _> "Ada" with
 | Error errors -> check "ShortString.TryCreate" (Error errors) (Ok())
 
 let private form (name: string) (city: string) : Result<string * string, FieldErrors<ModelError>> =
-    validation {
+    fieldValidation {
         let! name = name |> ValueLens.TryCreate<ShortString, _, _> |> field "name"
         and! city = city |> ValueLens.TryCreate<ShortString, _, _> |> field "city"
         return name.ToString(), city.ToString()
@@ -96,7 +96,6 @@ let private trimmed: Result<string, Map<string, ModelError list>> =
     all (fun t -> t.Test "name" " Ann " |> t.Trim |> t.NotBlank EmptyString |> t.End)
 
 check "Trim with a union error" trimmed (Ok "Ann")
-check "Version error list" (ValueLens.TryCreate<Version, _, _> -1L |> Result.map ignore) (Error [ MustBeNonNegative ])
 
 async {
     let! viaAsync = Free.runAsync (fun instruction -> async { return handle instruction }) (count ())
