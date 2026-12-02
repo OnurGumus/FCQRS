@@ -377,6 +377,6 @@ The types FCQRS itself uses follow the same pattern. `ShortString` and `LongStri
 `ModelError`, `Version` a single `ModelError`, and `CID`, `AggregateId`, and `MessageId` wrap a
 `ShortString` without a rule of their own.
 
-Changing one field of an account that is already open, such as the post code of its address, is the
-subject of [step 2](change-nested-data.html).
+Each type here checks one value. A rule about several fields together, such as a personal account
+that never has a balance below zero, is the subject of [step 2](change-nested-data.html).
 *)

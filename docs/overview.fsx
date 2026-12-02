@@ -103,8 +103,8 @@ neither tutorial.
 
 1. [Open an account](modeling/open-an-account.html): types that check themselves, a form that
    reports every mistake, and the process as one function.
-2. [Change nested data](modeling/change-nested-data.html): validated lenses that run every level's
-   rule on every change.
+2. [Keep a rule across fields](modeling/change-nested-data.html): an account that checks its own
+   rule, and validated lenses that run the rule of every type a change passes through.
 
 ## When to use FCQRS
 

@@ -1,6 +1,6 @@
 (**
 ---
-title: 2. Change nested data
+title: 2. Keep a rule across fields
 category: Domain modeling
 categoryindex: 5
 index: 2
@@ -14,18 +14,61 @@ let check label actual expected =
         failwithf "%s: expected %A, got %A" label expected actual
 
 (**
-# Step 2: Change nested data
+# Step 2: Keep a rule across fields
 
-[Step 1](open-an-account.html) made values that check themselves when they are created. An account
-that is already open also changes: the holder moves, and the post code of the address changes. This
-step shows where plain update functions let a rule slip, and how validated lenses from FCQRS.Model
-run every level's rule on every change. Like step 1, the page is one F# script with every line
-shown.
+[Step 1](open-an-account.html) gave each field a type that checks itself. Some rules are about
+several fields together. The bank has two kinds of account: a personal account never has a balance
+below zero, and a business account may overdraw down to -1000. Neither the kind nor the balance can
+check that alone.
 
-## An address whose rule spans two fields
+This step shows how plain functions let such a rule slip, then makes the account itself a
+constrained type, and then uses validated lenses so that a change to one field runs the rule of
+every type it sits in. Like step 1, the page is one F# script with every line shown.
 
-A post code has its own rule: it is made of digits. The address adds a rule that neither field can
-check alone: a Norwegian post code has four digits and a Swedish one five.
+## A rule that every change must remember
+
+With plain types, the rule is a function, and every function that changes an account has to call
+it:
+*)
+
+type Kind =
+    | Personal
+    | Business
+
+type PlainAccount = { Kind: Kind; Balance: decimal }
+
+let checkBalance (account: PlainAccount) =
+    match account.Kind with
+    | Personal when account.Balance < 0m -> Error "A personal account cannot be overdrawn"
+    | Business when account.Balance < -1000m -> Error "The overdraft limit is 1000"
+    | _ -> Ok account
+
+let withdrawPlain amount (account: PlainAccount) =
+    checkBalance { account with Balance = account.Balance - amount }
+
+let changeKindPlain kind (account: PlainAccount) = { account with Kind = kind }
+
+let shop = { Kind = Business; Balance = 100m }
+let refusedPlain = withdrawPlain 150m { shop with Kind = Personal }
+let overdrawn = shop |> withdrawPlain 150m |> Result.map (changeKindPlain Personal)
+
+(*** hide ***)
+check "refusedPlain" refusedPlain (Error "A personal account cannot be overdrawn")
+check "overdrawn" overdrawn (Ok { Kind = Personal; Balance = -50m })
+
+(**
+`withdrawPlain` calls the rule, so `refusedPlain` is an `Error`. `changeKindPlain` does not, so
+`overdrawn` is `Ok` with a personal account at -50, the account the rule exists to prevent. The
+rule is in one place, but calling it is the job of every function, and of every record expression
+such as `{ shop with Kind = Personal }`.
+
+## The account checks itself
+
+Step 1 made a value that cannot be invalid by hiding its case and giving it a `Value_` member. The
+same works for a type with several fields. The fields go in a public record, `AccountData`, which
+anyone can build. `Account` wraps it in a private case, and its `Value_` setter runs the rule on
+the whole record. The setter is plain F#: a `Value_` needs a function that returns `Ok` or `Error`
+with a list of reasons, and the validator from step 1 is one way to write it.
 *)
 
 open FCQRS.Model.Data
@@ -35,203 +78,195 @@ module Domain =
 
     type AccountError =
         | Blank
-        | NotDigits
-        | PostCodeLength of expected: int
+        | NotAnEmail
+        | Overdrawn
+        | OverLimit of limit: decimal
 
-    type PostCode =
+    type Email =
         private
-        | PostCode of string
+        | Email of string
 
         static member Value_ =
-            (fun (PostCode code) -> code),
-            (fun (code: string) (_: PostCode) ->
+            (fun (Email address) -> address),
+            (fun (address: string) (_: Email) ->
                 single (fun t ->
-                    t.TestOne code
+                    t.TestOne address
                     |> t.Trim
                     |> t.NotBlank Blank
-                    |> t.IsDigit NotDigits
-                    |> t.Map PostCode
+                    |> t.IsMail NotAnEmail
+                    |> t.Map Email
                     |> t.End))
+
+    type AccountData =
+        { Kind: Kind
+          Email: Email
+          Balance: decimal }
+
+    type Account =
+        private
+        | Account of AccountData
+
+        static member Value_ =
+            (fun (Account data) -> data),
+            (fun (data: AccountData) (_: Account) ->
+                match data.Kind with
+                | Personal when data.Balance < 0m -> Error [ Overdrawn ]
+                | Business when data.Balance < -1000m -> Error [ OverLimit 1000m ]
+                | _ -> Ok(Account data))
 
 open Domain
 
-type Country =
-    | Norway
-    | Sweden
+let email: Email = ValueLens.TryCreate "alice@example.com" |> Result.value
 
-type Address = { Country: Country; PostCode: PostCode }
+let alice: Result<Account, _> =
+    ValueLens.TryCreate
+        { Kind = Personal
+          Email = email
+          Balance = 100m }
 
-type Account = { Holder: string; Address: Address }
-
-let checkAddress (address: Address) : Result<Address, _> =
-    let (ResultValue code) = address.PostCode
-    let expected = if address.Country = Norway then 4 else 5
-
-    if String.length code = expected then
-        Ok address
-    else
-        Error [ PostCodeLength expected ]
-
-let oslo: PostCode = ValueLens.TryCreate "0150" |> Result.value
-
-let account =
-    { Holder = "Alice"
-      Address = { Country = Norway; PostCode = oslo } }
-
-(**
-`Result.value` from `FCQRS.Model.Data` unwraps an `Ok` and raises for an `Error`. It is used here
-only for a value that is known to be valid.
-
-## Plain update functions repeat the plumbing
-
-Changing the post code from text takes four steps: make a `PostCode`, copy the address with it,
-check the address, and copy the account with the new address. Changing the country takes the same
-copies and the same check:
-*)
-
-let changePostCode (text: string) (account: Account) =
-    match ValueLens.TryCreate text with
-    | Error errors -> Error errors
-    | Ok postCode ->
-        { account.Address with PostCode = postCode }
-        |> checkAddress
-        |> Result.map (fun address -> { account with Address = address })
-
-let changeCountry (country: Country) (account: Account) =
-    let address = { account.Address with Country = country }
-    Ok { account with Address = address } : Result<_, AccountError list>
-
-let fiveDigits = changePostCode "01500" account
-let moved = changeCountry Sweden account
+let inDebt: Result<Account, _> =
+    ValueLens.TryCreate
+        { Kind = Personal
+          Email = email
+          Balance = -50m }
 
 (*** hide ***)
-check "fiveDigits" fiveDigits (Error [ PostCodeLength 4 ])
-check "moved" (moved |> Result.map (_.Address.Country)) (Ok Sweden)
+check "alice" (alice |> Result.map (ValueLens.Value >> _.Balance)) (Ok 100m)
+check "inDebt" inDebt (Error [ Overdrawn ])
 
 (**
-`fiveDigits` is `Error [PostCodeLength 4]`: `changePostCode` ran the address rule. `changeCountry`
-did not, so `moved` is `Ok` with a Swedish address and a four-digit post code, the account the rule
-exists to prevent.
+`alice` is `Ok` and `inDebt` is `Error [Overdrawn]`. `Result.value` from `FCQRS.Model.Data`
+unwraps an `Ok` and raises for an `Error`; the page uses it only for values known to be valid.
 
-Each change function has to know every rule above the field it changes, and each copies every level
-by hand. With more levels and more fields, every new function is another place to forget one.
+An `AccountData` is unchecked: `{ data with Balance = -50m }` compiles and makes one. It becomes an
+`Account` only through `Account`'s setter. A function that takes an `Account` therefore receives
+one that satisfied the rule when it was made, whichever function made it.
+
+## Changes without lenses
+
+A change now reads the record out, copies it, and makes a new `Account`, which runs the rule. It
+cannot be forgotten, because there is no other way to get an `Account`. A change to the email runs
+two rules, the email's and then the account's, and the function has to unwrap and rewrap both
+levels:
+*)
+
+let changeKind kind (account: Account) : Result<Account, _> =
+    let (ResultValue data) = account
+    ValueLens.TryCreate { data with Kind = kind }
+
+let changeEmail (text: string) (account: Account) : Result<Account, _> =
+    let (ResultValue data) = account
+
+    match ValueLens.TryCreate text with
+    | Error errors -> Error errors
+    | Ok email -> ValueLens.TryCreate { data with Email = email }
+
+(**
+Each change function repeats this plumbing. With an address inside the account and a post code
+inside the address, each would unwrap and rewrap three levels and run three rules in order.
 
 ## A lens is a getter and a setter
 
 A **lens** is a pair of functions for one part of a value: the first reads the part, the second
-returns a copy of the value with the part replaced. `>->` from `FCQRS.Model.Aether.Operators` joins
-two lenses into one that reaches through both, and `^.` reads with it. A getter such as
-`_.Address` is F#'s short form of `fun account -> account.Address`:
+returns a copy of the value with the part replaced. A getter such as `_.Kind` is F#'s short form of
+`fun data -> data.Kind`. These are lenses for the fields of `AccountData`:
 *)
 
 open FCQRS.Model.Aether
 open FCQRS.Model.Aether.Operators
 
-let address_: Lens<Account, Address> =
-    (_.Address),
-    (fun address account -> { account with Address = address })
+let kind_: Lens<AccountData, Kind> =
+    (_.Kind), (fun kind data -> { data with Kind = kind })
 
-let postCode_: Lens<Address, PostCode> =
-    (_.PostCode),
-    (fun postCode address -> { address with PostCode = postCode })
+let balance_: Lens<AccountData, decimal> =
+    (_.Balance), (fun balance data -> { data with Balance = balance })
 
-let country_: Lens<Address, Country> =
-    (_.Country),
-    (fun country address -> { address with Country = country })
-
-let accountCountry_ = address_ >-> country_
-let country = account ^. accountCountry_
-let swedish = Optic.set accountCountry_ Sweden account
-
-(*** hide ***)
-check "country" country Norway
-check "swedish" swedish.Address.Country Sweden
+let email_: Lens<AccountData, Email> =
+    (_.Email), (fun email data -> { data with Email = email })
 
 (**
-`swedish` has the same problem as `moved`. A plain lens removes the copying, not the checking: its
-setter returns the new value directly, so it has no way to refuse one.
+A plain lens cannot refuse anything: its setter returns the new value directly. A **validated
+lens** has a setter that returns a `Result`. Every `Value_` member is one. `Account.Value_` reads the
+`AccountData` out of an account, and makes an account from an `AccountData` or returns the rule's
+errors. `Email.Value_` does the same between an email and its text.
 
-## A validated lens can refuse
+## Chaining the rules
 
-A **validated lens** has a setter that returns a `Result`. The `Value_` member of `PostCode` is one:
-its getter reads the text, and its setter makes a `PostCode` from text or returns the post code's
-errors. That is the pair `ValueLens.TryCreate` runs.
-
-The address rule belongs where an address is stored, so the lens that stores an address in an
-account runs it:
+`>->` from `FCQRS.Model.Aether.Operators` joins two validated lenses into one that reaches through
+both. Setting through the result runs the inner setter first, and the outer one only if the inner
+returned `Ok`. A plain lens joins after `Lens.toValidated` turns it into a validated lens that
+always succeeds. Each change is one line:
 *)
 
-let checkedAddress_: ValidatedLens<Account, Address, _> =
-    (_.Address),
-    (fun address account ->
-        checkAddress address
-        |> Result.map (fun address -> { account with Address = address }))
+let accountKind_ = Account.Value_ >-> Lens.toValidated kind_
+let accountBalance_ = Account.Value_ >-> Lens.toValidated balance_
+let emailText_ = Account.Value_ >-> Lens.toValidated email_ >-> Email.Value_
 
 (**
-`>->` joins two validated lenses: setting through the result runs the inner setter first, and the
-outer one only if the inner returned `Ok`. A plain lens joins after `Lens.toValidated` turns it into
-a validated lens that always succeeds. Each change is now one line:
-*)
-
-let postCodeText_ =
-    checkedAddress_ >-> Lens.toValidated postCode_ >-> PostCode.Value_
-let countryOf_ = checkedAddress_ >-> Lens.toValidated country_
-
-(**
-Setting `postCodeText_` runs one rule per level, from the inside out:
+Setting `emailText_` runs one rule per level, from the inside out:
 
 ```text
-"01500" -> PostCode's rules -> address with the new post code
-        -> the address rule -> account with the new address
+"bob@example.com" -> Email's rules   -> data with the new email
+                  -> Account's rule  -> account with the new data
 ```
+
+`^.` reads through the same chain, and `Optic.map` reads a part, applies a function, and sets the
+result through the same rules:
 *)
 
-let current = account ^. postCodeText_
-let newCode = Optic.set postCodeText_ "0151" account
-let letters = Optic.set postCodeText_ "01a0" account
-let tooLong = Optic.set postCodeText_ "01500" account
-let toSweden = Optic.set countryOf_ Sweden account
+let opened = Result.value alice
+let balance = opened ^. accountBalance_
+
+let withdraw amount account =
+    Optic.map accountBalance_ (fun balance -> balance - amount) account
+
+let paid = withdraw 30m opened
+let refused = withdraw 150m opened
+
+let toBusiness =
+    Optic.set accountKind_ Business opened |> Result.bind (withdraw 150m)
+
+let backToPersonal = toBusiness |> Result.bind (Optic.set accountKind_ Personal)
+
+let newEmail = Optic.set emailText_ "alice@example.org" opened
+let notAnEmail = Optic.set emailText_ "alice" opened
 
 (*** hide ***)
-check "current" current "0150"
-check "newCode" (newCode |> Result.map (fun a -> a ^. postCodeText_)) (Ok "0151")
-check "letters" letters (Error [ NotDigits ])
-check "tooLong" tooLong (Error [ PostCodeLength 4 ])
-check "toSweden" toSweden (Error [ PostCodeLength 5 ])
+check "balance" balance 100m
+check "paid" (paid |> Result.map (fun a -> a ^. accountBalance_)) (Ok 70m)
+check "refused" refused (Error [ Overdrawn ])
+check "toBusiness" (toBusiness |> Result.map (fun a -> a ^. accountBalance_)) (Ok -50m)
+check "backToPersonal" backToPersonal (Error [ Overdrawn ])
+check "newEmail" (newEmail |> Result.map (fun a -> a ^. emailText_)) (Ok "alice@example.org")
+check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
+check "changeKind" (toBusiness |> Result.bind (changeKind Personal)) (Error [ Overdrawn ])
+check "changeEmail" (changeEmail "alice" opened) (Error [ NotAnEmail ])
 
 (**
-- `current` is `"0150"`: reading goes through the same chain.
-- `newCode` is `Ok` with the post code `"0151"`.
-- `letters` is `Error [NotDigits]`. The post code's own rule refused the text, and the address rule
+- `balance` is `100`.
+- `paid` is `Ok` with a balance of 70.
+- `refused` is `Error [Overdrawn]`: 100 minus 150 is below zero for a personal account.
+- `toBusiness` is `Ok` with a balance of -50: a business account may overdraw.
+- `backToPersonal` is `Error [Overdrawn]`. Changing the kind never touches the balance, and the
+  account rule still ran, because every lens that changes an account goes through `Account.Value_`.
+  This is the change `changeKindPlain` let through.
+- `newEmail` is `Ok` with the new address.
+- `notAnEmail` is `Error [NotAnEmail]`. The email's own rule refused the text, and the account rule
   did not run.
-- `tooLong` is `Error [PostCodeLength 4]`. The text is a valid post code, and the address rule
-  refused it for Norway.
-- `toSweden` is `Error [PostCodeLength 5]`. Changing the country never touches the post code, and
-  the address rule still ran, because every change to the address goes through `checkedAddress_`.
 
-The address rule is written once. A lens for another field of the address, such as a city, joined
-to `checkedAddress_`, gets it without its author knowing it exists. Moving to Sweden changes the
-whole address, so it sets the address in one step, and the rule sees both new fields together:
-*)
-
-let stockholm: PostCode = ValueLens.TryCreate "11122" |> Result.value
-
-let movedToSweden =
-    Optic.set checkedAddress_ { Country = Sweden; PostCode = stockholm } account
-
-(*** hide ***)
-check "movedToSweden" (movedToSweden |> Result.map (_.Address.Country)) (Ok Sweden)
-check "map" (Optic.map postCodeText_ (fun code -> code + "0") account) (Error [ PostCodeLength 4 ])
-
-(**
-`Optic.map` reads a part, applies a function, and sets the result through the same rules:
-`Optic.map postCodeText_ (fun code -> code + "0") account` is `Error [PostCodeLength 4]`.
+Each rule is written once, in the type it protects. A lens for a new field of `AccountData`, joined
+to `Account.Value_`, gets the account rule without its author knowing it exists. A field that is
+itself a constrained type adds its own rule to the chain by joining its `Value_`, as `emailText_`
+does.
 
 ## Where the guarantee ends
 
-- A lens checks the changes made through it. `{ account with Address = ... }` still compiles and
-  skips the address rule. To rule that out too, give the address a private case and a `Value_` that
-  runs `checkAddress`, as step 1 does for single values.
+- A serializer builds the private case directly and never calls `Value_`, so an account read from
+  JSON or a database has not passed the rule. Check data you do not trust with
+  `ValueLens.IsValidValue`, which runs the type's own setter again. For an account it runs the
+  account rule, not the email's: check each constrained field too.
+- `AccountData` carries no guarantee of its own. A function that takes an `AccountData` instead of
+  an `Account` receives whatever its caller built.
 - `>->` chooses how to join two optics from the type of the one on its right. A lens bound to a name
   has a type. One written inline, as a pair of lambdas inside the `>->` expression, does not yet,
   and the compiler refuses it with FS0043. Bind each optic to a name first.

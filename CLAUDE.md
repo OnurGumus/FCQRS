@@ -59,9 +59,10 @@ Good prose makes the example easier to reason about. It does not narrate the tea
   output its page shows. The track does not require the CQRS tutorial.
 - `docs/modeling/` ("Domain modeling") uses FCQRS.Model alone, with no actor system, in two
   executable pages after *Domain Modeling Made Functional*. Each starts from plain F# types, shows
-  what they let through, and changes that with FCQRS.Model: constrained values, the `validation`
-  builder, and the process as one function; then validated lenses that run every level's rule on
-  a change. Every line of code is on the page; only the package reference and output checks are
+  what they let through, and changes that with FCQRS.Model: constrained values, the `fieldValidation`
+  builder, and the process as one function; then an `Account` with a private case and its own
+  `Value_` for a rule across fields, and validated lenses chained through `Account.Value_` and
+  `Email.Value_` so every change runs each level's rule. Every line of code is on the page; only the package reference and output checks are
   hidden. It is F# only: `ValueLens` needs a static `Value_` member of F# function types.
 - `docs/concepts/` explains the underlying models and boundaries. Workflows span three pages:
   `workflows.md` (the model, recovery, failures as values, cancel, versioning),
