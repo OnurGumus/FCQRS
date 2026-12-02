@@ -417,3 +417,50 @@ let singleAsync (tester: Validator<'E> -> Async<'T>) =
         else
             return Ok ret
     }
+
+/// Errors of several fields, each name with its errors in the order they were recorded.
+type FieldErrors<'E> = Map<string, 'E list>
+
+/// Names the errors of a value validated elsewhere, such as by ValueLens.TryCreate, so that the
+/// `validation` builder can report them beside other fields':
+/// `let! email = input.Email |> ValueLens.TryCreate |> field "email"`. An `Error []` stays an
+/// Error, with the name and an empty list.
+let field (name: string) (result: Result<'T, 'E list>) : Result<'T, FieldErrors<'E>> =
+    match result with
+    | Ok value -> Ok value
+    | Error errors -> Error(Map [ (name, errors) ])
+
+/// Joins the errors of two fields. A name in both keeps the errors of the first, then the second's.
+let mergeFieldErrors (first: FieldErrors<'E>) (second: FieldErrors<'E>) : FieldErrors<'E> =
+    second
+    |> Map.fold
+        (fun merged name errors ->
+            merged
+            |> Map.change name (function
+                | Some existing -> Some(existing @ errors)
+                | None -> Some errors))
+        first
+
+/// Builds the `validation` computation expression. Values joined with `and!` are all checked and
+/// their errors collected; `let!` alone runs the rest only after an Ok, for a rule that needs an
+/// earlier value. Nothing in it is null: a failed field has no value to read.
+type ValidationBuilder() =
+    member _.Return(value: 'T) : Result<'T, FieldErrors<'E>> = Ok value
+    member _.ReturnFrom(result: Result<'T, FieldErrors<'E>>) = result
+
+    member _.Bind(result: Result<'T, FieldErrors<'E>>, next: 'T -> Result<'U, FieldErrors<'E>>) =
+        Result.bind next result
+
+    member _.BindReturn(result: Result<'T, FieldErrors<'E>>, map: 'T -> 'U) = Result.map map result
+
+    member _.MergeSources(first: Result<'T, FieldErrors<'E>>, second: Result<'U, FieldErrors<'E>>) =
+        match first, second with
+        | Ok a, Ok b -> Ok(a, b)
+        | Error errors, Ok _
+        | Ok _, Error errors -> Error errors
+        | Error a, Error b -> Error(mergeFieldErrors a b)
+
+/// Validates several fields and reports every one that failed:
+/// `validation { let! a = ... and! b = ... return f a b }`. Its result has the same type as `all`'s,
+/// so a field can also be a rule chain run with `all`.
+let validation = ValidationBuilder()

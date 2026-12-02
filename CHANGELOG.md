@@ -1,5 +1,16 @@
 # Changelog
 
+## 6.4.0 (FCQRS.Model)
+
+- **A `validation { }` computation expression.** Fields joined with `and!` are all checked, and
+  their errors are collected in a map from field name to errors, the same type `all` returns. A
+  `let!` after them runs only when they passed, for a rule that needs an earlier value. Unlike the
+  `Validator`, it holds no placeholder: a failed field has no value to read. `field name result`
+  names the errors of a value created elsewhere, such as by `ValueLens.TryCreate`, and
+  `mergeFieldErrors` joins two maps.
+- Tests now cover every `Validator` rule, its async variants, and the builder. `IsDigit` accepts an
+  empty string, so pair it with `NotBlank`.
+
 ## 6.3.0 (FCQRS.Model)
 
 - **`Validator.Trim` works with any error type.** It required string errors, so a validator of
