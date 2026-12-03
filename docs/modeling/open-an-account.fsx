@@ -213,6 +213,33 @@ let greet (holder: HolderName) =
 check "greet" (holder |> Result.map greet) (Ok "Welcome, Alice")
 
 (**
+## Reuse another type's rules
+
+An `AccountId` has the rules of `ShortString` from FCQRS.Model (not blank, at most 255 characters)
+and none of its own. Its setter cannot fail, so it returns the value instead of a `Result`:
+*)
+
+module Ids =
+
+    type AccountId =
+        private
+        | AccountId of ShortString
+
+        static member Value_ = (fun (AccountId id) -> id), (fun id (_: AccountId) -> AccountId id)
+
+open Ids
+
+let accountId: Result<AccountId, _> = ValueLens.CreateAsResult "ACC-1"
+let blankId: Result<AccountId, _> = ValueLens.CreateAsResult "   "
+
+(*** hide ***)
+check "accountId" (accountId |> Result.map (ValueLens.Value >> string)) (Ok "ACC-1")
+check "blankId" blankId (Error [ EmptyString ])
+
+(**
+`CreateAsResult` runs `ShortString`'s rules and then wraps the result: `accountId` is `Ok` and
+`blankId` is `Error [EmptyString]`. `ValueLens.Create` wraps a `ShortString` that is already made.
+
 ## Report every mistake in a form
 
 A form sends text. It gets its own type, whose fields are the strings as they arrived, and the
@@ -375,7 +402,7 @@ form passed validation, and the next function refused it.
 
 The types FCQRS itself uses follow the same pattern. `ShortString` and `LongString` return a list of
 `ModelError`, `Version` a single `ModelError`, and `CID`, `AggregateId`, and `MessageId` wrap a
-`ShortString` without a rule of their own.
+`ShortString` without a rule of their own, as `AccountId` does.
 
 Each type here checks one value. A rule about several fields together, such as a personal account
 that never has a balance below zero, is the subject of [step 2](change-nested-data.html).
