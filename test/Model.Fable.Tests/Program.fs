@@ -97,6 +97,11 @@ let private trimmed: Result<string, Map<string, ModelError list>> =
 
 check "Trim with a union error" trimmed (Ok "Ann")
 
+let private ann: ShortString = ValueLens.TryCreate "Ann" |> Result.value
+check "ValueLens.Map" (ann |> ValueLens.Map(fun s -> s + "!") |> Result.map ValueLens.Value) (Ok "Ann!")
+check "ValueLens.Map refused" (ann |> ValueLens.Map(fun _ -> "")) (Error [ EmptyString ])
+check "ValueLens.Bind" (ann |> ValueLens.Bind(fun s -> Ok(s.ToUpper())) |> Result.map ValueLens.Value) (Ok "ANN")
+
 async {
     let! viaAsync = Free.runAsync (fun instruction -> async { return handle instruction }) (count ())
     check "runAsync" viaAsync (2, "thrown by the program")

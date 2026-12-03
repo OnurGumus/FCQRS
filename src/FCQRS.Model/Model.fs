@@ -102,6 +102,25 @@ type ValueLens =
     static member inline CreateAsResult v =
         v |> ValueLens.TryCreate |> Result.map ValueLens.Create
 
+    /// Applies f to the inner value and makes the type from the result, which runs its rules again:
+    /// `balance |> ValueLens.Map (fun amount -> amount - 30m)`.
+    static member inline Map<'Wrapped, 'Inner, 'Error when ValueLensResultType<'Wrapped, 'Inner, 'Error>>
+        (f: 'Inner -> 'Inner)
+        (this: 'Wrapped)
+        : Result<'Wrapped, 'Error> =
+        snd 'Wrapped.Value_ (f (fst 'Wrapped.Value_ this)) this
+
+    /// Applies f, which can refuse, to the inner value, and makes the type from its Ok result, which
+    /// runs its rules; f's errors are returned as they are. For a type whose inner value is a record,
+    /// it changes a constrained field, and the record's rule runs after the field's:
+    /// `account |> ValueLens.Bind (fun data ->
+    ///     ValueLens.TryCreate text |> Result.map (fun email -> { data with Email = email }))`.
+    static member inline Bind<'Wrapped, 'Inner, 'Error when ValueLensResultType<'Wrapped, 'Inner, 'Error>>
+        (f: 'Inner -> Result<'Inner, 'Error>)
+        (this: 'Wrapped)
+        : Result<'Wrapped, 'Error> =
+        f (fst 'Wrapped.Value_ this) |> Result.bind (fun inner -> snd 'Wrapped.Value_ inner this)
+
 
 /// Reads the inner value of a type whose `Value_` setter returns a Result:
 /// `let (ResultValue text) = email`.

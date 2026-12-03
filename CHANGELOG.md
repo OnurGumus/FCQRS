@@ -1,5 +1,15 @@
 # Changelog
 
+## 7.1.0 (FCQRS.Model)
+
+- **`ValueLens.Map` and `ValueLens.Bind`.** `Map f value` applies `f` to the inner value and makes
+  the type again, so its rules run. `Bind` takes an `f` that can refuse. For a type whose inner value
+  is a record with its own rule, a field changes without a lens per field, and the field's rule runs
+  before the record's:
+  `account |> ValueLens.Bind (fun data -> ValueLens.TryCreate text |> Result.map (fun email -> { data with Email = email }))`.
+- The API reference describes `ValueLens`, the `ResultValue` and `Value` patterns, `ModelError`, the
+  validator, and the optic modules.
+
 ## 7.0.0 (FCQRS.Model)
 
 This release was meant to be 6.4.0 and breaks nothing: code built against 6.x builds and runs

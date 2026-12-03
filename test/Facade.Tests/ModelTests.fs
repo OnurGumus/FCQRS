@@ -19,6 +19,53 @@ let private tags_: Lens<Holder, Map<string, ShortString>> = (fun h -> h.Tags), (
 
 let private short (s: string) : ShortString = ValueLens.TryCreate s |> Result.value
 
+type Counter = { Label: ShortString; Count: int }
+
+/// A record with its own rule, changed through ValueLens.Map and ValueLens.Bind.
+type CheckedCounter =
+    private
+    | CheckedCounter of Counter
+
+    static member Value_ =
+        (fun (CheckedCounter counter) -> counter),
+        (fun (counter: Counter) (_: CheckedCounter) ->
+            if counter.Count < 0 then Error [ MustBeNonNegative ] else Ok(CheckedCounter counter))
+
+let private counter label count : CheckedCounter =
+    ValueLens.TryCreate { Label = short label; Count = count } |> Result.value
+
+let private countOf (ResultValue counter: CheckedCounter) = counter.Count
+let private labelOf (ResultValue counter: CheckedCounter) = ValueLens.Value counter.Label
+
+let mapBindTests =
+    testList "ValueLens.Map and Bind" [
+        test "Map runs the rules on the new inner value" {
+            Expect.equal (short "Ann" |> ValueLens.Map(fun s -> s + "!") |> Result.map ValueLens.Value) (Ok "Ann!") "ok"
+            Expect.equal (short "Ann" |> ValueLens.Map(fun _ -> " ")) (Error [ EmptyString ]) "refused"
+            Expect.equal (counter "a" 1 |> ValueLens.Map(fun c -> { c with Count = -1 })) (Error [ MustBeNonNegative ]) "record rule"
+        }
+
+        test "Bind runs the field's rule, then the record's" {
+            let relabel text (c: CheckedCounter) =
+                c |> ValueLens.Bind(fun data -> ValueLens.TryCreate text |> Result.map (fun l -> { data with Label = l }))
+
+            let decrement by (c: CheckedCounter) =
+                c |> ValueLens.Bind(fun data -> Ok { data with Count = data.Count - by })
+
+            Expect.equal (counter "a" 1 |> relabel "b" |> Result.map labelOf) (Ok "b") "field ok"
+            Expect.equal (counter "a" 1 |> relabel "") (Error [ EmptyString ]) "field error returned as is"
+            Expect.equal (counter "a" 1 |> decrement 1 |> Result.map countOf) (Ok 0) "record ok"
+            Expect.equal (counter "a" 1 |> decrement 2) (Error [ MustBeNonNegative ]) "record rule after the field"
+        }
+
+        test "Bind does not run the setter when f refuses" {
+            let mutable called = false
+            let refuse (_: Counter) : Result<Counter, ModelError list> = called <- true; Error [ InvalidGuid ]
+            Expect.equal (counter "a" 1 |> ValueLens.Bind refuse) (Error [ InvalidGuid ]) "f's error"
+            Expect.isTrue called "f ran"
+        }
+    ]
+
 
 /// Runs one rule chain on one value and returns its result, as `single` does.
 let private one (rule: Validator<string> -> FieldInfo<'T, 'T, string> -> FieldInfo<'T, 'U, string>) (value: 'T) =
@@ -350,4 +397,5 @@ let tests =
 
         ruleTests
         builderTests
+        mapBindTests
     ]
