@@ -1,3 +1,7 @@
+/// Constrained value types and the `Value_` convention that makes them. A type has a private case
+/// and a static member `Value_`: a getter that reads the inner value and a setter that makes the
+/// type from it, returning `Result` when it can refuse. `ValueLens` creates and reads any such type,
+/// and `Value_` is also a lens that `FCQRS.Model.Aether` composes.
 module rec FCQRS.Model.Data
 
 
@@ -31,6 +35,31 @@ type ValueLensResultType<'Wrapped, 'Inner, 'Error
 type ValueLensType<'Wrapped, 'Inner
     when 'Wrapped: (static member Value_: (('Wrapped -> 'Inner) * ('Inner -> 'Wrapped -> 'Wrapped)))> = 'Wrapped
 
+/// <summary>
+/// Creates, reads, and rechecks any type that has a static member `Value_`, so a constrained type
+/// needs no `create` or `value` function of its own.
+/// </summary>
+/// <example>
+/// <code lang="fsharp">
+/// type Email =
+///     private
+///     | Email of string
+///     static member Value_ =
+///         (fun (Email address) -> address),
+///         (fun (address: string) (_: Email) ->
+///             if address.Contains "@" then Ok(Email address) else Error [ "not an email" ])
+///
+/// let email: Result&lt;Email, _&gt; = ValueLens.TryCreate "alice@example.com"
+/// let text = email |> Result.map ValueLens.Value
+/// </code>
+/// </example>
+/// <remarks>
+/// A setter that returns <c>Result&lt;'Wrapped, 'Error&gt;</c> is used with <c>TryCreate</c>; one that
+/// cannot refuse, such as a wrapper that reuses another type's rules, returns <c>'Wrapped</c> and is
+/// used with <c>Create</c> or <c>CreateAsResult</c>. The setter's second argument is the current
+/// value, which <c>TryCreate</c> and <c>Create</c> pass as <c>Unchecked.defaultof</c>. A serializer
+/// builds the private case without the setter: check such data with <c>IsValidValue</c>.
+/// </remarks>
 type ValueLens =
     /// Gets the inner value
     static member inline Value<'Wrapped, 'Inner, 'Error when ValueLensResultType<'Wrapped, 'Inner, 'Error>>
@@ -74,8 +103,12 @@ type ValueLens =
         v |> ValueLens.TryCreate |> Result.map ValueLens.Create
 
 
+/// Reads the inner value of a type whose `Value_` setter returns a Result:
+/// `let (ResultValue text) = email`.
 let inline (|ResultValue|) x = ValueLens.Value<_, _, _> x
 
+/// Reads the inner value of a type whose `Value_` setter returns the type directly:
+/// `let (Value inner) = aggregateId`.
 let inline (|Value|) x = ValueLens.Value<_, _> x
 
 
@@ -106,13 +139,21 @@ type Predicate =
     | Or of Predicate * Predicate
     | Not of Predicate
 
+/// Why one of FCQRS.Model's own types refused a value.
 type ModelError =
+    /// The string is null, empty, or white space.
     | EmptyString
+    /// The string is longer than the type allows.
     | TooLongString
+    /// The string is not an email address.
     | InvalidEmail
+    /// The string is not an http or https URL.
     | InvalidUrl
+    /// The string is not a GUID.
     | InvalidGuid
+    /// The number is below zero.
     | MustBeNonNegative
+    /// Any other reason.
     | OtherError of ShortString
 /// Aggregate Version
 type Version =

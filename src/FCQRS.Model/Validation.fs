@@ -1,4 +1,7 @@
-﻿module FCQRS.Model.Validation
+﻿/// Rules for `Value_` setters and forms. `single` runs a chain of rules on one value, `all` and `fast`
+/// run them on several named fields, and `fieldValidation` joins values validated elsewhere and
+/// reports every field that failed.
+module FCQRS.Model.Validation
 
 open System
 open System.Text.RegularExpressions
@@ -28,6 +31,9 @@ module ValidateRegexes =
     let mail = Regex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", regexOpts)
     let url = Regex(@"^https?://[^\s]+$", regexOpts)
 
+/// <summary>
+/// The value of a rule chain so far: <c>Invalid</c> after a rule failed, so later rules are skipped.
+/// </summary>
 type ValidateResult<'T> =
     | Valid of 'T
     | Invalid
@@ -39,6 +45,10 @@ type ValidateResult<'T> =
 
     member x.IsInvalid_ = x.IsValid_ |> not
 
+/// <summary>
+/// One value passing through a rule chain: its field name, the original input, and the result so far.
+/// <c>Test</c> or <c>TestOne</c> starts it, each rule takes and returns it, and <c>End</c> ends it.
+/// </summary>
 type FieldInfo<'T, 'T0, 'E when 'E: not null> =
     { key: string
       original: 'T
@@ -51,6 +61,17 @@ type FieldInfo<'T, 'T0, 'E when 'E: not null> =
           result = result
           validator = x.validator }
 
+/// <summary>
+/// Runs rules and records their errors by field name. <c>single</c>, <c>all</c>, and <c>fast</c> create
+/// one and pass it to the function that tests the values. With <c>all</c> it records every failed
+/// field; with <c>fast</c> it records only the first. A failed chain records the error of its first
+/// failed rule and skips the rest.
+/// </summary>
+/// <example>
+/// <code lang="fsharp">
+/// single (fun t -> t.TestOne text |> t.Trim |> t.NotBlank Blank |> t.MaxLen 100 TooLong |> t.End)
+/// </code>
+/// </example>
 and Validator<'E when 'E: not null>(all) =
     let mutable errors: Map<string, 'E list> = Map.empty
     let mutable hasError = false
@@ -379,17 +400,23 @@ let validateAsync all (tester: Validator<'E> -> Async<'T>) =
             return Ok ret
     }
 
-/// validate all fields and return a custom type,
+/// Validates every field and returns the tester's result, or each failed field with its errors.
 let inline all (tester: Validator<'E> -> 'T) = validateSync true tester
 
-/// Exit after first error occurred and return a custom type
+/// Validates until the first field fails and returns the tester's result, or that field's error.
 let inline fast (tester: Validator<'E> -> 'T) = validateSync false tester
 
+/// <summary>
+/// Like <c>all</c>, for rules that run asynchronously.
+/// </summary>
 let inline allAsync (tester: Validator<'E> -> Async<'T>) = validateAsync true tester
 
+/// <summary>
+/// Like <c>fast</c>, for rules that run asynchronously.
+/// </summary>
 let inline fastAsync (tester: Validator<'E> -> Async<'T>) = validateAsync false tester
 
-/// Validate single value
+/// Validates one value, as a `Value_` setter does, and returns its result or the errors as a list.
 let single (tester: Validator<'E> -> 'T) =
     let t = Validator(true)
     let ret = tester t
@@ -404,7 +431,9 @@ let single (tester: Validator<'E> -> 'T) =
     else
         Ok ret
 
-/// Validate single value asynchronize
+/// <summary>
+/// Like <c>single</c>, for rules that run asynchronously.
+/// </summary>
 let singleAsync (tester: Validator<'E> -> Async<'T>) =
     async {
         let t = Validator(true)

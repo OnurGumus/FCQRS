@@ -1,3 +1,7 @@
+/// Optics, after the Aether library: lenses and prisms read and set a part of a value. A validated
+/// lens has a setter that returns a Result, and every `Value_` member of a constrained type is one.
+/// `>->` from `Operators` joins optics, so a change deep inside a record runs the setter of each
+/// level, from the inside out.
 module FCQRS.Model.Aether
 
 open System
@@ -396,6 +400,9 @@ module Compose =
 
 
 
+/// <summary>
+/// Reads, sets, and maps through any optic: <c>Optic.get</c>, <c>Optic.set</c>, <c>Optic.map</c>.
+/// </summary>
 [<RequireQualifiedAccess>]
 module Optic =
 
@@ -473,6 +480,7 @@ module Optic =
 // Creating or Using Lenses
 // ----------------------------------------------------------------------------
 
+/// Functions that make or lift lenses.
 [<RequireQualifiedAccess>]
 module Lens =
 
@@ -489,6 +497,7 @@ module Lens =
         let (get, set) = lens
         get, (fun b a -> async { return set b a })
 
+/// Functions that make or lift prisms.
 [<RequireQualifiedAccess>]
 module Prism =
 
@@ -644,6 +653,9 @@ module Optics =
                 | None -> None)
 
 
+/// <summary>
+/// Operators for optics: <c>>-></c> and <c>>?></c> compose, <c>^.</c> reads.
+/// </summary>
 module Operators =
 
     /// Compose a lens with an optic or morphism.
