@@ -16,19 +16,10 @@ let check label actual expected =
 (**
 # Step 2: Keep a rule across fields
 
-[Step 1](open-an-account.html) gave each field a type that checks itself. Some rules are about
-several fields together. The bank has two kinds of account: a personal account never has a balance
-below zero, and a business account may overdraw down to -1000. Neither the kind nor the balance can
-check that alone.
-
-This step shows how plain functions let such a rule slip, then makes the account itself a
-constrained type, and then uses validated lenses so that a change to one field runs the rule of
-every type it sits in. Like step 1, the page is one F# script with every line shown.
+A personal account never goes below zero; a business account may overdraw down to -1000. Neither
+the kind nor the balance can check that alone.
 
 ## A rule that every change must remember
-
-With plain types, the rule is a function, and every function that changes an account has to call
-it:
 *)
 
 type Kind =
@@ -39,8 +30,8 @@ type PlainAccount = { Kind: Kind; Balance: decimal }
 
 let checkBalance (account: PlainAccount) =
     match account.Kind with
-    | Personal when account.Balance < 0m -> Error "A personal account cannot be overdrawn"
-    | Business when account.Balance < -1000m -> Error "The overdraft limit is 1000"
+    | Personal when account.Balance < 0m -> Error "overdrawn"
+    | Business when account.Balance < -1000m -> Error "over the limit"
     | _ -> Ok account
 
 let withdrawPlain amount (account: PlainAccount) =
@@ -48,27 +39,22 @@ let withdrawPlain amount (account: PlainAccount) =
 
 let changeKindPlain kind (account: PlainAccount) = { account with Kind = kind }
 
-let shop = { Kind = Business; Balance = 100m }
-let refusedPlain = withdrawPlain 150m { shop with Kind = Personal }
-let overdrawn = shop |> withdrawPlain 150m |> Result.map (changeKindPlain Personal)
+let overdrawn =
+    { Kind = Business; Balance = 100m }
+    |> withdrawPlain 150m
+    |> Result.map (changeKindPlain Personal)
 
 (*** hide ***)
-check "refusedPlain" refusedPlain (Error "A personal account cannot be overdrawn")
 check "overdrawn" overdrawn (Ok { Kind = Personal; Balance = -50m })
 
 (**
-`withdrawPlain` calls the rule, so `refusedPlain` is an `Error`. `changeKindPlain` does not, so
-`overdrawn` is `Ok` with a personal account at -50, the account the rule exists to prevent. The
-rule is in one place, but calling it is the job of every function, and of every record expression
-such as `{ shop with Kind = Personal }`.
+`overdrawn` is `Ok` with a personal account at -50: `withdrawPlain` called the rule and
+`changeKindPlain` forgot to.
 
 ## The account checks itself
 
-Step 1 made a value that cannot be invalid by hiding its case and giving it a `Value_` member. The
-same works for a type with several fields. The fields go in a public record, `AccountData`, which
-anyone can build. `Account` wraps it in a private case, and its `Value_` setter runs the rule on
-the whole record. The setter is plain F#: a `Value_` needs a function that returns `Ok` or `Error`
-with a list of reasons, and the validator from step 1 is one way to write it.
+The account gets a `Value_` like the values in [step 1](open-an-account.html). Its fields are a
+public record, and its setter runs the rule on the whole record:
 *)
 
 open FCQRS.Model.Data
@@ -97,10 +83,7 @@ module Domain =
                     |> t.Map Email
                     |> t.End))
 
-    type AccountData =
-        { Kind: Kind
-          Email: Email
-          Balance: decimal }
+    type AccountData = { Kind: Kind; Email: Email; Balance: decimal }
 
     type Account =
         private
@@ -118,150 +101,85 @@ open Domain
 
 let email: Email = ValueLens.TryCreate "alice@example.com" |> Result.value
 
-let alice: Result<Account, _> =
-    ValueLens.TryCreate
-        { Kind = Personal
-          Email = email
-          Balance = 100m }
-
 let inDebt: Result<Account, _> =
-    ValueLens.TryCreate
-        { Kind = Personal
-          Email = email
-          Balance = -50m }
+    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = -50m }
+
+let alice: Account =
+    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = 100m } |> Result.value
 
 (*** hide ***)
-check "alice" (alice |> Result.map (ValueLens.Value >> _.Balance)) (Ok 100m)
 check "inDebt" inDebt (Error [ Overdrawn ])
 
 (**
-`alice` is `Ok` and `inDebt` is `Error [Overdrawn]`. `Result.value` from `FCQRS.Model.Data`
-unwraps an `Ok` and raises for an `Error`; the page uses it only for values known to be valid.
+`inDebt` is `Error [Overdrawn]`. `Result.value` unwraps a value known to be valid.
 
-An `AccountData` is unchecked: `{ data with Balance = -50m }` compiles and makes one. It becomes an
-`Account` only through `Account`'s setter. A function that takes an `Account` therefore receives
-one that satisfied the rule when it was made, whichever function made it.
+## Change a field through `Value_`
 
-## Change an account through its `Value_`
-
-`Value_` is a **validated lens**: a pair of functions for one part of a value, where the first reads
-the part and the second returns a copy of the value with the part replaced, or an `Error`.
-`Account.Value_` reads the `AccountData` out of an account, and makes an account from an
-`AccountData` or returns the rule's errors.
-
-`Optic.map` from `FCQRS.Model.Aether` reads the part through a lens, applies a function, and sets the
-result through the same lens. With `Account.Value_` the function receives the record, and the result
-goes through the account rule. A change is a record copy:
+`Value_` is a getter and a setter, so it is a lens. `Optic.map` reads the record through it, applies
+a record copy, and sets the result back through the account rule:
 *)
 
 open FCQRS.Model.Aether
 open FCQRS.Model.Aether.Operators
 
 let withdraw amount account =
-    account
-    |> Optic.map Account.Value_ (fun data -> { data with Balance = data.Balance - amount })
+    account |> Optic.map Account.Value_ (fun data -> { data with Balance = data.Balance - amount })
 
 let changeKind kind account =
     account |> Optic.map Account.Value_ (fun data -> { data with Kind = kind })
 
-let opened = Result.value alice
-let balance = (opened ^. Account.Value_).Balance
-
-let paid = withdraw 30m opened
-let refused = withdraw 150m opened
-let toBusiness = opened |> changeKind Business |> Result.bind (withdraw 150m)
-let backToPersonal = toBusiness |> Result.bind (changeKind Personal)
+let refused = withdraw 150m alice
+let backToPersonal =
+    alice
+    |> changeKind Business
+    |> Result.bind (withdraw 150m)
+    |> Result.bind (changeKind Personal)
 
 (*** hide ***)
-let balanceOf (account: Account) = (account ^. Account.Value_).Balance
-check "balance" balance 100m
-check "paid" (paid |> Result.map balanceOf) (Ok 70m)
 check "refused" refused (Error [ Overdrawn ])
-check "toBusiness" (toBusiness |> Result.map balanceOf) (Ok -50m)
+check "business" (alice |> changeKind Business |> Result.bind (withdraw 150m) |> Result.map (fun a -> (a ^. Account.Value_).Balance)) (Ok -50m)
 check "backToPersonal" backToPersonal (Error [ Overdrawn ])
 
 (**
-`^.` reads through a lens.
+Both are `Error [Overdrawn]`. `backToPersonal` is the change `changeKindPlain` let through: no
+function can skip the rule now, because the only way to get an `Account` is its setter.
 
-- `balance` is `100`.
-- `paid` is `Ok` with a balance of 70.
-- `refused` is `Error [Overdrawn]`: 100 minus 150 is below zero for a personal account.
-- `toBusiness` is `Ok` with a balance of -50: a business account may overdraw.
-- `backToPersonal` is `Error [Overdrawn]`. Changing the kind never touches the balance, and the
-  account rule still ran. This is the change `changeKindPlain` let through, and no function can let
-  it through now, because the only way to get an `Account` is its setter.
+## Chain the rules
 
-## Chain a field that has its own rule
-
-The email is a constrained type inside a constrained type. Changing it from text runs two rules:
-the email's, and then the account's:
+`>->` joins lenses. Setting through the result runs each setter from the inside out, and stops at
+the first `Error`. `email_` is a plain lens for the field, lifted with `Lens.toValidated`:
 *)
 
-let changeEmail (text: string) account =
-    ValueLens.TryCreate text
-    |> Result.bind (fun email ->
-        account |> Optic.map Account.Value_ (fun data -> { data with Email = email }))
-
-let newEmail = changeEmail "alice@example.org" opened
-let notAnEmail = changeEmail "alice" opened
-
-(*** hide ***)
-check "newEmail" (newEmail |> Result.map (fun a -> ValueLens.Value (a ^. Account.Value_).Email)) (Ok "alice@example.org")
-check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
-
-(**
-`newEmail` is `Ok` with the new address. `notAnEmail` is `Error [NotAnEmail]`: the email's rule
-refused the text, and the account rule did not run.
-
-When a path through several constrained types is used in many places, `>->` from
-`FCQRS.Model.Aether.Operators` joins the lenses along it into one. Setting through the result runs
-the inner setter first, and the outer one only if the inner returned `Ok`. The step from
-`AccountData` to its `Email` has no rule, so it is a plain lens, which `Lens.toValidated` turns into
-a validated lens that always succeeds:
-*)
-
-let email_: Lens<AccountData, Email> =
-    (_.Email), (fun email data -> { data with Email = email })
+let email_: Lens<AccountData, Email> = (_.Email), (fun email data -> { data with Email = email })
 
 let emailText_ = Account.Value_ >-> Lens.toValidated email_ >-> Email.Value_
 
-let current = opened ^. emailText_
-let viaLens = Optic.set emailText_ "alice" opened
+let current = alice ^. emailText_
+let changed = Optic.set emailText_ "alice@example.org" alice
+let notAnEmail = Optic.set emailText_ "alice" alice
 
 (*** hide ***)
 check "current" current "alice@example.com"
-check "viaLens" viaLens (Error [ NotAnEmail ])
+check "changed" (changed |> Result.map (fun a -> a ^. emailText_)) (Ok "alice@example.org")
+check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
 
 (**
-`emailText_` reads and sets an account's email as text. `current` is `"alice@example.com"` and
-`viaLens` is `Error [NotAnEmail]`. Setting it runs one rule per level, from the inside out:
-
 ```text
-"alice" -> Email's rules   -> data with the new email
-        -> Account's rule  -> account with the new data
+"alice" -> Email's rules -> data with the new email -> Account's rule -> account
 ```
 
-Each rule is written once, in the type it protects. A field added to `AccountData` is changed with
-a record copy through `Account.Value_` and gets the account rule without its author knowing it
-exists.
+`current` is `"alice@example.com"`, `changed` is `Ok`, and `notAnEmail` is `Error [NotAnEmail]`.
+One expression reads and sets an account's email as text, and every rule on the way runs. No type
+has a `create` or `value` function.
 
 ## Where the guarantee ends
 
-- A serializer builds the private case directly and never calls `Value_`, so an account read from
-  JSON or a database has not passed the rule. Check data you do not trust with
-  `ValueLens.IsValidValue`, which runs the type's own setter again. For an account it runs the
-  account rule, not the email's: check each constrained field too.
-- `AccountData` carries no guarantee of its own. A function that takes an `AccountData` instead of
-  an `Account` receives whatever its caller built.
-- `>->` chooses how to join two optics from the type of the one on its right. A lens bound to a name
-  has a type. One written inline, as a pair of lambdas inside the `>->` expression, does not yet,
-  and the compiler refuses it with FS0043. Bind each optic to a name first.
-- An optional part, such as a phone number of type `string option`, is reached with a **prism**,
-  such as `Option.value_`. Setting through a prism changes nothing when the part is absent, and
-  nothing reports that it did nothing.
+- A serializer skips `Value_`. `ValueLens.IsValidValue` reruns a type's own rule, not the rules of
+  the values inside it.
+- `AccountData` alone carries no guarantee; take `Account` where the rule matters.
+- Bind each optic to a name before `>->`: one written inline fails with FS0043.
 
-These two steps used FCQRS.Model alone. An FCQRS aggregate stores events such as `AccountOpened`
-and rebuilds an account from them after a restart: the [CQRS tutorial](../tutorial/open-an-account.html)
-builds one for this bank. A process that calls other services and must continue after a crash is a
-[workflow](../workflow-tutorial/place-an-order.html).
+An FCQRS aggregate stores events and rebuilds an account from them: the
+[CQRS tutorial](../tutorial/open-an-account.html). A process that calls other services and must
+continue after a crash is a [workflow](../workflow-tutorial/place-an-order.html).
 *)
