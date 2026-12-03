@@ -7,7 +7,7 @@ index: 1
 ---
 *)
 (*** hide ***)
-#r "nuget: FCQRS.Model, 7.0.0"
+#r "nuget: FCQRS.Model, 7.1.0"
 
 let check label actual expected =
     if actual <> expected then

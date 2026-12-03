@@ -7,7 +7,7 @@ index: 2
 ---
 *)
 (*** hide ***)
-#r "nuget: FCQRS.Model, 7.0.0"
+#r "nuget: FCQRS.Model, 7.1.0"
 
 let check label actual expected =
     if actual <> expected then
@@ -130,54 +130,43 @@ check "inDebt" inDebt (Error [ Overdrawn ])
 later, such as a maximum, goes into its `Value_`, and `AccountData`, its stored shape, and every
 caller stay as they are.
 
-## Change a field through `Value_`
+## Change fields through `Value_`
 
-`Value_` is a getter and a setter, so it is a lens. `Optic.map` reads the record through it, applies
-a record copy, and sets the result back through the account rule:
+`ValueLens.Map` applies a function to the inner value and makes the type again, so its rules run.
+`ValueLens.Bind` does the same with a function that can refuse. A change to a constrained field is a
+`Bind` on the account around a `Map` or `TryCreate` on the field:
 *)
 
-open FCQRS.Model.Aether
-open FCQRS.Model.Aether.Operators
+let changeKind kind (account: Account) =
+    account |> ValueLens.Map(fun data -> { data with Kind = kind })
 
-let changeKind kind account =
-    account |> Optic.map Account.Value_ (fun data -> { data with Kind = kind })
+let withdraw amount (account: Account) =
+    account
+    |> ValueLens.Bind(fun data ->
+        data.Balance
+        |> ValueLens.Map(fun balance -> balance - amount)
+        |> Result.map (fun balance -> { data with Balance = balance }))
 
-let business = changeKind Business alice
-
-(*** hide ***)
-check "business" (business |> Result.map (fun a -> (a ^. Account.Value_).Kind)) (Ok Business)
-
-(**
-## Chain the rules
-
-`>->` joins lenses. Setting through the result runs each setter from the inside out, and stops at
-the first `Error`. `balance_` and `email_` are plain lenses for the fields, lifted with
-`Lens.toValidated`:
-*)
-
-let balance_: Lens<AccountData, Balance> =
-    (_.Balance), (fun balance data -> { data with Balance = balance })
-
-let email_: Lens<AccountData, Email> = (_.Email), (fun email data -> { data with Email = email })
-
-let amount_ = Account.Value_ >-> Lens.toValidated balance_ >-> Balance.Value_
-let emailText_ = Account.Value_ >-> Lens.toValidated email_ >-> Email.Value_
-
-let withdraw amount account =
-    account |> Optic.map amount_ (fun balance -> balance - amount)
+let changeEmail text (account: Account) =
+    account
+    |> ValueLens.Bind(fun data ->
+        ValueLens.TryCreate text |> Result.map (fun email -> { data with Email = email }))
 
 let refused = withdraw 150m alice
-let overdraft = business |> Result.bind (withdraw 150m)
+let overdraft = alice |> changeKind Business |> Result.bind (withdraw 150m)
 let backToPersonal = overdraft |> Result.bind (changeKind Personal)
-let notAnEmail = Optic.set emailText_ "alice" alice
+let notAnEmail = changeEmail "alice" alice
 
 (*** hide ***)
+let amountOf (account: Account) =
+    let (ResultValue data) = account
+    ValueLens.Value data.Balance
+
 check "refused" refused (Error [ Overdrawn ])
-check "overdraft" (overdraft |> Result.map (fun a -> a ^. amount_)) (Ok -50m)
+check "overdraft" (overdraft |> Result.map amountOf) (Ok -50m)
 check "backToPersonal" backToPersonal (Error [ Overdrawn ])
-check "current" (alice ^. emailText_) "alice@example.com"
-check "changed" (Optic.set emailText_ "alice@example.org" alice |> Result.map (fun a -> a ^. emailText_)) (Ok "alice@example.org")
 check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
+check "changed" (changeEmail "alice@example.org" alice |> Result.map (fun (ResultValue data) -> ValueLens.Value data.Email)) (Ok "alice@example.org")
 
 (**
 ```text
@@ -187,8 +176,30 @@ check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
 `refused` is `Error [Overdrawn]`. `overdraft` is `Ok` at -50, because a business account may
 overdraw, and `backToPersonal` is `Error [Overdrawn]`: the change `changeKindPlain` let through. No
 function can skip the rule, because the only way to get an `Account` is its setter. `notAnEmail` is
-`Error [NotAnEmail]`. `withdraw` and `emailText_` work on a decimal and a string, every rule on the
-way runs, and no type has a `create` or `value` function.
+`Error [NotAnEmail]`, and the account rule did not run. No type has a `create` or `value` function.
+
+## One lens for a path used everywhere
+
+`Value_` is a getter and a setter, so it is a lens. `>->` from `FCQRS.Model.Aether.Operators` joins it
+with a lens for a field, and the result reads and sets an account's email as text with every rule on
+the way:
+*)
+
+open FCQRS.Model.Aether
+open FCQRS.Model.Aether.Operators
+
+let email_: Lens<AccountData, Email> = (_.Email), (fun email data -> { data with Email = email })
+let emailText_ = Account.Value_ >-> Lens.toValidated email_ >-> Email.Value_
+
+let current = alice ^. emailText_
+let viaLens = Optic.set emailText_ "alice" alice
+
+(*** hide ***)
+check "current" current "alice@example.com"
+check "viaLens" viaLens (Error [ NotAnEmail ])
+
+(**
+`current` is `"alice@example.com"` and `viaLens` is `Error [NotAnEmail]`.
 
 ## Where the guarantee ends
 

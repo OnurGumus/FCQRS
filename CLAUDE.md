@@ -62,7 +62,7 @@ Good prose makes the example easier to reason about. It does not narrate the tea
   what they let through, and changes that with FCQRS.Model. The pitch is that one `Value_` member
   replaces the book's `create` and `value` functions and is also a lens. Covered: constrained values, the `fieldValidation`
   builder, and the process as one function; then an `Account` with a private case and its own
-  `Value_` for a rule across fields, changed with `Optic.map Account.Value_` and a record copy, and
+  `Value_` for a rule across fields, changed with `ValueLens.Map` and `ValueLens.Bind` and a record copy, and
   `>->` joining `Account.Value_` to `Email.Value_` so a change runs each level's rule. Every line of code is on the page; only the package reference and output checks are
   hidden. It is F# only: `ValueLens` needs a static `Value_` member of F# function types.
 - `docs/concepts/` explains the underlying models and boundaries. Workflows span three pages:
