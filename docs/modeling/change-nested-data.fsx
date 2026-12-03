@@ -83,7 +83,16 @@ module Domain =
                     |> t.Map Email
                     |> t.End))
 
-    type AccountData = { Kind: Kind; Email: Email; Balance: decimal }
+    /// No rule of its own yet. Adding one later changes no field type and no caller.
+    type Balance =
+        private
+        | Balance of decimal
+
+        static member Value_ =
+            (fun (Balance amount) -> amount),
+            (fun (amount: decimal) (_: Balance) -> (Ok(Balance amount): Result<_, AccountError list>))
+
+    type AccountData = { Kind: Kind; Email: Email; Balance: Balance }
 
     type Account =
         private
@@ -92,26 +101,34 @@ module Domain =
         static member Value_ =
             (fun (Account data) -> data),
             (fun (data: AccountData) (_: Account) ->
+                let (ResultValue balance) = data.Balance
+
                 match data.Kind with
-                | Personal when data.Balance < 0m -> Error [ Overdrawn ]
-                | Business when data.Balance < -1000m -> Error [ OverLimit 1000m ]
+                | Personal when balance < 0m -> Error [ Overdrawn ]
+                | Business when balance < -1000m -> Error [ OverLimit 1000m ]
                 | _ -> Ok(Account data))
 
 open Domain
 
 let email: Email = ValueLens.TryCreate "alice@example.com" |> Result.value
+let balanceOf amount : Balance = ValueLens.TryCreate amount |> Result.value
 
 let inDebt: Result<Account, _> =
-    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = -50m }
+    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = balanceOf -50m }
 
 let alice: Account =
-    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = 100m } |> Result.value
+    ValueLens.TryCreate { Kind = Personal; Email = email; Balance = balanceOf 100m }
+    |> Result.value
 
 (*** hide ***)
 check "inDebt" inDebt (Error [ Overdrawn ])
 
 (**
 `inDebt` is `Error [Overdrawn]`. `Result.value` unwraps a value known to be valid.
+
+`Balance` has no rule today, and its setter always returns `Ok`. It is wrapped anyway: a rule added
+later, such as a maximum, goes into its `Value_`, and `AccountData`, its stored shape, and every
+caller stay as they are.
 
 ## Change a field through `Value_`
 
@@ -122,45 +139,44 @@ a record copy, and sets the result back through the account rule:
 open FCQRS.Model.Aether
 open FCQRS.Model.Aether.Operators
 
-let withdraw amount account =
-    account |> Optic.map Account.Value_ (fun data -> { data with Balance = data.Balance - amount })
-
 let changeKind kind account =
     account |> Optic.map Account.Value_ (fun data -> { data with Kind = kind })
 
-let refused = withdraw 150m alice
-let backToPersonal =
-    alice
-    |> changeKind Business
-    |> Result.bind (withdraw 150m)
-    |> Result.bind (changeKind Personal)
+let business = changeKind Business alice
 
 (*** hide ***)
-check "refused" refused (Error [ Overdrawn ])
-check "business" (alice |> changeKind Business |> Result.bind (withdraw 150m) |> Result.map (fun a -> (a ^. Account.Value_).Balance)) (Ok -50m)
-check "backToPersonal" backToPersonal (Error [ Overdrawn ])
+check "business" (business |> Result.map (fun a -> (a ^. Account.Value_).Kind)) (Ok Business)
 
 (**
-Both are `Error [Overdrawn]`. `backToPersonal` is the change `changeKindPlain` let through: no
-function can skip the rule now, because the only way to get an `Account` is its setter.
-
 ## Chain the rules
 
 `>->` joins lenses. Setting through the result runs each setter from the inside out, and stops at
-the first `Error`. `email_` is a plain lens for the field, lifted with `Lens.toValidated`:
+the first `Error`. `balance_` and `email_` are plain lenses for the fields, lifted with
+`Lens.toValidated`:
 *)
+
+let balance_: Lens<AccountData, Balance> =
+    (_.Balance), (fun balance data -> { data with Balance = balance })
 
 let email_: Lens<AccountData, Email> = (_.Email), (fun email data -> { data with Email = email })
 
+let amount_ = Account.Value_ >-> Lens.toValidated balance_ >-> Balance.Value_
 let emailText_ = Account.Value_ >-> Lens.toValidated email_ >-> Email.Value_
 
-let current = alice ^. emailText_
-let changed = Optic.set emailText_ "alice@example.org" alice
+let withdraw amount account =
+    account |> Optic.map amount_ (fun balance -> balance - amount)
+
+let refused = withdraw 150m alice
+let overdraft = business |> Result.bind (withdraw 150m)
+let backToPersonal = overdraft |> Result.bind (changeKind Personal)
 let notAnEmail = Optic.set emailText_ "alice" alice
 
 (*** hide ***)
-check "current" current "alice@example.com"
-check "changed" (changed |> Result.map (fun a -> a ^. emailText_)) (Ok "alice@example.org")
+check "refused" refused (Error [ Overdrawn ])
+check "overdraft" (overdraft |> Result.map (fun a -> a ^. amount_)) (Ok -50m)
+check "backToPersonal" backToPersonal (Error [ Overdrawn ])
+check "current" (alice ^. emailText_) "alice@example.com"
+check "changed" (Optic.set emailText_ "alice@example.org" alice |> Result.map (fun a -> a ^. emailText_)) (Ok "alice@example.org")
 check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
 
 (**
@@ -168,9 +184,11 @@ check "notAnEmail" notAnEmail (Error [ NotAnEmail ])
 "alice" -> Email's rules -> data with the new email -> Account's rule -> account
 ```
 
-`current` is `"alice@example.com"`, `changed` is `Ok`, and `notAnEmail` is `Error [NotAnEmail]`.
-One expression reads and sets an account's email as text, and every rule on the way runs. No type
-has a `create` or `value` function.
+`refused` is `Error [Overdrawn]`. `overdraft` is `Ok` at -50, because a business account may
+overdraw, and `backToPersonal` is `Error [Overdrawn]`: the change `changeKindPlain` let through. No
+function can skip the rule, because the only way to get an `Account` is its setter. `notAnEmail` is
+`Error [NotAnEmail]`. `withdraw` and `emailText_` work on a decimal and a string, every rule on the
+way runs, and no type has a `create` or `value` function.
 
 ## Where the guarantee ends
 
