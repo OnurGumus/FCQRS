@@ -277,8 +277,7 @@ type internal Handshake<'TEvent when 'TEvent : not null> =
       Subscribed: bool
       /// The mediator acknowledged the CID subscription.
       SubscriptionAcked: bool
-      /// The aggregates that sent this incarnation its starting message, which wait for
-      /// its readiness. Transient: the persisted event and snapshot contracts stay unchanged.
+      /// Reply addresses of the start requests still waiting for readiness.
       Coordinators: Akka.Actor.IActorRef list
       Incarnation: Incarnation }
 
@@ -294,7 +293,6 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
         ParentSaga<'SagaData, 'State>
             -> option<SagaStarter.SagaStartingEvent<Event<'TEvent>>>
             -> bool
-            -> (unit -> unit)
             -> 'State option)
     (applyNewState: SagaState<'SagaData, 'State> -> SagaState<'SagaData, 'State>)
     (wrapper: 'State -> ParentSaga<'SagaData, 'State>)
@@ -331,11 +329,13 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
             let msg = if mailbox.IsRecovering() then upcastHistory msg else msg
 
             let signalReady handshake =
-                acknowledgeReady
-                    (untyped mailbox.Self)
-                    handshake.Coordinators
-                    handshake.Subscribed
-                    handshake.SubscriptionAcked
+                let waiting =
+                    acknowledgeReady
+                        (untyped mailbox.Self)
+                        handshake.Coordinators
+                        handshake.Subscribed
+                        handshake.SubscriptionAcked
+                { handshake with Coordinators = waiting }
 
             let rememberCoordinator () =
                 let coordinator = untyped (mailbox.Sender())
@@ -497,14 +497,10 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                     // lose the starting event's metadata.
                     return! snapState |> unbox<_> |> set { hs with Subscribed = true }
             | SubscriptionAcknowledged mailbox _ ->
-                // Tell the aggregates that sent the starting message that this saga is ready.
-                let nextInner =
-                    { hs with SubscriptionAcked = true }
-
                 // A recovered terminal state can stop in its side effects. Release
                 // a live starter as soon as the persisted wrapper and subscription
                 // are ready, before that StopSaga passivates the entity.
-                signalReady nextInner
+                let nextInner = signalReady { hs with SubscriptionAcked = true }
 
                 match startingEvent with
                 | Some _ ->
@@ -514,9 +510,8 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                     // a spurious ContinueOrAbort that either re-published the
                     // starting event (duplicate delivery to every same-CID
                     // subscriber) or, if the originator had already moved on,
-                    // falsely aborted a live saga. The fresh-start Continue is
-                    // signalled by the (Stay, false) branch of applySideEffects.
-                    let newState = applySideEffects state startingEvent hs.Incarnation.IsRecovery (fun () -> signalReady nextInner)
+                    // falsely aborted a live saga.
+                    let newState = applySideEffects state startingEvent hs.Incarnation.IsRecovery
 
                     match newState with
                     | Some newState ->
@@ -531,12 +526,11 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                 | None when hs.Incarnation.IsRecovery ->
                     // Recovered through a snapshot that carried no starting event
                     // (pre-SagaSnapshot shape). The saga state is real and journaled,
-                    // so the recovery re-drive must still run — re-issue pending
-                    // commands and re-signal Continue — or the saga sits passive
+                    // so recovery must still re-issue pending commands or the saga sits passive
                     // until poked from outside. IsRecovery, not = RecoveredFromSnapshot:
                     // events replayed after such a snapshot flip the incarnation to
                     // RecoveredFromJournal, and the re-drive must still run for them.
-                    let newState = applySideEffects state None true (fun () -> signalReady nextInner)
+                    let newState = applySideEffects state None true
 
                     match newState with
                     | Some newState ->
@@ -559,8 +553,7 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                         { hs with
                             StartingEvent = Some e
                             Subscribed = true }
-
-                    signalReady nextInner
+                        |> signalReady
 
                     if startingEvent.IsNone then
                         // A live wrapper persist is always a fresh start (replayed
@@ -568,7 +561,7 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                         // never a recovery re-drive. Passing SubscriptionAcked here
                         // spuriously sent ContinueOrAbort when the mediator ack won
                         // the race against the wrapper persist.
-                        let newState = applySideEffects state (Some e) false (fun () -> signalReady nextInner)
+                        let newState = applySideEffects state (Some e) false
 
                         match newState with
                         | Some newState ->
@@ -615,7 +608,7 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                                     // deadlines for this state measure from here.
                                     StateEnteredAt = enteredAt }
 
-                            let newState = applySideEffects parentState startingEvent false (fun () -> signalReady hs)
+                            let newState = applySideEffects parentState startingEvent false
 
                             let dueForSnapshot =
                                 match snapshotEvery with
@@ -680,9 +673,7 @@ let private runSaga<'TEvent, 'SagaData, 'State when 'TEvent : not null and 'Stat
                 when subscribed
                      && startingEvent
                         |> Option.exists (fun stored -> stored.Event.Id = e.Event.Id && stored.Event.Version = e.Event.Version) ->
-                let nextInner = rememberCoordinator ()
-                signalReady nextInner
-                return! innerSet nextInner
+                return! rememberCoordinator () |> signalReady |> innerSet
             // Another event with the correlation ID this saga started for. The saga keeps its own
             // starting event, so the new event would run no workflow: the originator stores
             // nothing and refuses the command. A saga recovered from a snapshot that predates
@@ -1058,7 +1049,6 @@ let private actorProp<'SagaData, 'State, 'TEvent when 'TEvent : not null and 'St
         (sagaState: ParentSaga<'SagaData, 'State>)
         (startingEvent: option<SagaStartingEvent<Event<'TEvent>>>)
         recovering
-        (continueSaga: unit -> unit)
         : 'State option =
         let transition, (cmds: ExecuteCommand list) =
             try
@@ -1100,26 +1090,11 @@ let private actorProp<'SagaData, 'State, 'TEvent when 'TEvent : not null and 'St
 
         dispatchCommands startingEvent selfDelayed cmds
 
-        // Handle ResumeFirstEvent behavior internally when needed
-        match transition, recovering with
-        | Stay, false ->
-            // This handles the old ResumeFirstEvent case
-            continueSaga ()
-            None
-        | Stay, true ->
-            // A saga resurrected mid-handshake (persist failure + remember-entities,
-            // restart, rebalance) may never have told its originator it is ready, and
-            // it has lost the originator's reference. An originator still waiting sends
-            // the starting message again, which records the reference; signal here so
-            // any recorded originator hears it. A repeated Continue is ignored.
-            continueSaga ()
-            None
-        | StayExpecting exp, _ ->
-            // Same handshake as Stay in both directions: a fresh entry signals
-            // Continue, and a resurrected saga must re-signal it — skipping that
-            // re-creates the originator deadlock documented on the Stay branch.
-            continueSaga ()
-
+        // Readiness is answered on persistence, subscription acknowledgement or a repeated
+        // start. Entering a later workflow state has no start request to answer.
+        match transition with
+        | Stay -> None
+        | StayExpecting exp ->
             (match validateExpectation exp with
              | Some reason ->
                  log.Error("Invalid saga expectation in {0}: {1}. Terminating process to prevent restart loop.", name, reason)
@@ -1147,9 +1122,9 @@ let private actorProp<'SagaData, 'State, 'TEvent when 'TEvent : not null and 'St
                  armExpectationReminder exp entered None)
 
             None
-        | NextState newState, _ ->
+        | NextState newState ->
             Some newState
-        | StopSaga, _ ->
+        | StopSaga ->
             disposeCurrentActivity ()
 
             if selfDelayed.Count > 0 then

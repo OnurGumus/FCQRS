@@ -1281,9 +1281,14 @@ module SagaStarter =
             for coordinator in coordinators do
                 coordinator.Tell(Continue |> Command, saga)
 
+        /// Returns only the coordinators still waiting for an answer. A resend registers its
+        /// reply address again, so a saga need not retain addresses after replying.
         let internal acknowledgeReady saga coordinators startingEventPersisted subscriptionAcked =
             if startingEventPersisted && subscriptionAcked then
                 cont saga coordinators
+                []
+            else
+                coordinators
 
         let internal subscriber (mediator: IActorRef<_>) (mailbox: Eventsourced<_>) =
             let topic = mailbox.Self.Path.Name |> entityIdOf |> sagaTopic

@@ -951,6 +951,25 @@ let private commitInversion server =
     wait (projection.CatchUpAsync())
     Expect.equal (fixture.Scalar "SELECT COUNT(*) FROM applied_events") 3L "the lower ordering that commits later is never skipped"
 
+// The first full scan can already see a higher journal number while an earlier write is
+// uncommitted. A catch-up immediately following that commit must include the earlier write.
+let private commitDuringStartup server =
+    use fixture = new Fixture(Some server, snapshotReads = true)
+    fixture.Send("template", 1)
+    let delayed, transaction = fixture.HoldInsert "persistence_id LIKE 'CatchUpCounter/%'"
+    use _delayed = delayed
+    use transaction = transaction
+    fixture.Send("commits-first", 2)
+    let options = fixture.Options "startup-inversion"
+    options.PollInterval <- TimeSpan.FromHours 1.0
+    use projection = Fcqrs.transactionalProjection fixture.Api options fixture.Apply
+    wait (projection.CatchUpAsync())
+    let count () = fixture.Scalar "SELECT COUNT(*) FROM applied_events"
+    Expect.equal (count ()) 2L "startup applied only committed events"
+    transaction.Commit()
+    wait (projection.CatchUpAsync())
+    Expect.equal (count ()) 3L "the first catch-up after commit found the lower journal number"
+
 let private postgresAmbientSnapshot server =
     use fixture = new Fixture(Some server)
     fixture.Send("ambient", 1)
@@ -1612,6 +1631,7 @@ let tests =
                       testCase $"{name}: catch-up spans all aggregate histories" (fun _ -> allAggregates (Some server))
                       testCase $"{name}: competing projection instances do not double-apply" (fun _ -> concurrentInstances (Some server))
                       testCase $"{name}: a late commit below the previous global offset is processed" (fun _ -> commitInversion server)
+                      testCase $"{name}: catch-up sees a lower journal number committed during startup" (fun _ -> commitDuringStartup server)
                       testCase $"{name}: a projection receives an event that commits after later-numbered ones" (fun _ -> lateCommitProjection server)
                       testCase $"{name}: a write that commits after the late-write window is handled by the next full scan" (fun _ -> veryLateCommit server)
                       if server.Kind = TestDatabases.SqlServer then

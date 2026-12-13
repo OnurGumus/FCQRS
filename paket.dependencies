@@ -16,6 +16,10 @@ nuget Akka.Persistence.Sql >= 1.5.73 < 1.6
 // give an application that version, older than the 1.5.75 FCQRS is compiled against.
 nuget Akka.Persistence.Query >= 1.5.75
 nuget Akka.Streams >= 1.5.75
+// Keep NuGet consumers on the versions used by the actor and SQLite tests.
+nuget Akka.Serialization.Hyperion >= 1.5.75
+nuget Google.Protobuf >= 3.33.5
+nuget SQLitePCLRaw.bundle_e_sqlite3 >= 3.0.2
 nuget Akka.TestKit >= 1.5.75
 nuget Akkling.Cluster.Sharding >= 0.18.1
 nuget Akkling.Persistence >= 0.18.1

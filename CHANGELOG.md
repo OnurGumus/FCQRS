@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.6.1 (FCQRS core) and 7.16.1 (FCQRS.Workflows)
+
+- **A late saga reply can no longer decide a later start.** A second transfer from the same account
+  that reused a running transfer's correlation ID could record a debit without starting a second
+  workflow. The aggregate now matches readiness and refusal to the specific start request. A
+  refused command stores nothing. Upgrading does not change events already in the journal.
+- **`RunAsync` replies reach the requesting saga.** When a saga commands another aggregate, the
+  aggregate keeps the original sender through the asynchronous work. The work remains best effort
+  if the actor stops.
+- **`CatchUpAsync` includes writes that commit out of order within `LateWriteWindow`.** Startup and
+  a pause in polling could hide a committed write until the next full scan. On PostgreSQL, SQL
+  Server and Oracle, a projection starting over a nonempty journal can scan the full history
+  repeatedly during the first window. Writes that take longer can still wait for a full scan.
+- A fresh NuGet install now gets at least SQLitePCLRaw.bundle_e_sqlite3 3.0.2,
+  Akka.Serialization.Hyperion 1.5.75 and Google.Protobuf 3.33.5, matching the repository tests.
+- FCQRS.Workflows 7.16.1 requires FCQRS 7.6.1. If you pin FCQRS.Model directly, use 7.1.0 or
+  later to meet core's new minimum. The libraries still target .NET 10. No journal or snapshot
+  migration is required.
+
 ## 7.1.0 (FCQRS.Model)
 
 - **`ValueLens.Map` and `ValueLens.Bind`.** `Map f value` applies `f` to the inner value and makes

@@ -40,11 +40,10 @@ that event when the reply was journaled. It also includes every other event comm
 snapshot, across all application persistence identities in this journal. Writes arriving after the
 snapshot do not extend this call's target.
 
-To stay cheap on a large journal, most snapshots read only writes numbered after what the projection
-handled `LateWriteWindow` earlier, 30 seconds by default. A write can take its number some time
-before it commits. One that took longer than the window is handled by the next full scan, within
-`FullScanInterval`, and a `CatchUpAsync` call in between can return before it. No event is skipped;
-only that call's promise narrows for such a write.
+Most snapshots read only recent writes. On PostgreSQL, SQL Server and Oracle, a write can take
+its journal number before another write and commit after it. FCQRS allows `LateWriteWindow`
+(30 seconds by default) for that delay. A write that takes longer can remain pending until the
+next full scan, so a `CatchUpAsync` call in between can return before it. SQLite serializes writers.
 
 The checkpoint is durable, so this wait does not require a correlation subscription before sending.
 It also works after a deferred reply, although a deferred reply itself adds no journal event. Check
@@ -298,13 +297,16 @@ but have not yet been persisted, and it does not stop future writes.
 | `FullScanInterval` | 5 minutes | How often a query reads every history's head, which also finds a write that committed after the window |
 | `Entities` | empty: every entity | Aggregate, saga, and workflow names whose events the projection reads |
 
-Background discovery follows new events as the application runs. Each `CatchUpAsync` call captures
-its own fixed target once; it does not repeatedly replace the target with a newer journal tail.
-Most discovery queries read only the journal rows numbered after what the projection handled a
-`LateWriteWindow` earlier, so their cost follows recent writes. A full scan, which groups the whole
-journal by `persistence_id`, runs when the projection starts, once more a window later, and every
-`FullScanInterval`. It costs more as the journal grows. An aggregate on this node that stores an
-event starts the next query at once.
+Each `CatchUpAsync` call captures a fixed target. A full scan groups the journal by
+`persistence_id` at startup and every `FullScanInterval`. An aggregate on this node that stores
+an event starts the next background query at once.
+
+Suppose the first scan sees Bob's deposit at journal number 42 while Alice's deposit at 41
+is still committing. On stores where commits can arrive in this order, FCQRS keeps scanning
+the full history until a scan started at least one `LateWriteWindow` later succeeds. Only then
+can a query start above 42. The same check applies as the lower bound advances, including after
+a pause in polling. On SQLite or an initially empty journal, incremental queries can start
+immediately after the first scan.
 
 A projection that needs only some entities names them. The `Balances` handler reads only account
 events:

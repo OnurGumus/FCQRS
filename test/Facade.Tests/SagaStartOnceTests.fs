@@ -41,10 +41,11 @@ let private until what (condition: unit -> bool) =
         Thread.Sleep 100
     Expect.isTrue (condition ()) what
 
-let private reusedCorrelation =
-    testCase "saga start once: a transfer that reuses a finished transfer's correlation ID is refused"
+let private reusedCorrelation overlap =
+    let phase = if overlap then "running" else "finished"
+    testCase $"saga start once: a transfer that reuses a {phase} transfer's correlation ID is refused"
     <| fun _ ->
-        withSystem "StartOnceReuse" <| fun api ->
+        withSystem $"StartOnceReuse{phase}" <| fun api ->
             let accounts =
                 Fcqrs.aggregate api
                     { Name = "Account"
@@ -53,7 +54,24 @@ let private reusedCorrelation =
                       Fold = fold
                       Snapshots = Default
                       Passivation = PassivationPolicy.Default }
-            Fcqrs.wireSagaStarters api [ Fcqrs.saga api (TransferSaga.definition accounts.Factory) ]
+            let transfer = TransferSaga.definition accounts.Factory
+            // Hold t1 just before StayExpecting until t2 starts its handshake. A readiness
+            // message sent on entry to Delivering used to release t2 before its refusal.
+            use startingSecond = new ManualResetEventSlim(not overlap)
+            let gated =
+                { transfer with
+                    StartOn = fun event ->
+                        match event.EventDetails with
+                        | TransferSent("t2", _, _) -> startingSecond.Set()
+                        | _ -> ()
+                        transfer.StartOn event
+                    ApplySideEffects = fun state recovering ->
+                        match state.State with
+                        | TransferSaga.Delivering t when t.Id = "t1" ->
+                            startingSecond.Wait(TimeSpan.FromSeconds 10.0) |> ignore
+                        | _ -> ()
+                        transfer.ApplySideEffects state recovering }
+            Fcqrs.wireSagaStarters api [ Fcqrs.saga api gated ]
             let send cid account command =
                 Async.RunSynchronously(accounts.Send cid (Fcqrs.aggregateId account) command (fun _ -> true), 30000)
             // A withdrawal larger than any balance is rejected with the balance.
@@ -67,18 +85,20 @@ let private reusedCorrelation =
 
             let cid = Fcqrs.newCid ()
             send cid "alice" (SendTransfer("t1", "bob", 30m)) |> ignore
-            until "t1 reached Bob" (fun () -> holds "bob" 30m)
+            if not overlap then until "t1 reached Bob" (fun () -> holds "bob" 30m)
 
             // A deposit sent while the second transfer waits for its saga is stashed, and runs
             // once the transfer is refused.
             let second =
                 Async.StartAsTask(async { return refusal (fun () -> send cid "alice" (SendTransfer("t2", "bob", 20m)) |> ignore) })
+            Expect.isTrue (startingSecond.Wait(TimeSpan.FromSeconds 10.0)) "the second transfer reached the start rule"
             send (Fcqrs.newCid ()) "alice" (Deposit 5m) |> ignore
             let refused = second.Result
             Expect.equal refused.AggregateId "alice" "the refusal names the account"
             Expect.equal refused.Saga "Transfer" "the refusal names the saga"
             Expect.equal refused.CorrelationId (cid |> ValueLens.Value |> ValueLens.Value) "the refusal names the reused correlation ID"
             Expect.isTrue (holds "alice" 75m) "the refused transfer took no money, and the deposit was stored"
+            until "only t1 reached Bob" (fun () -> holds "bob" 30m)
 
             // With its own correlation ID, the same transfer goes through.
             send (Fcqrs.newCid ()) "alice" (SendTransfer("t2", "bob", 20m)) |> ignore
@@ -129,4 +149,4 @@ let private sameSagaTwice =
             let next = send StartOne
             Expect.equal (ValueLens.Value next.Version) 1L "the refused command stored neither event"
 
-let tests = testSequenced (testList "saga start once" [ reusedCorrelation; sameSagaTwice ])
+let tests = testSequenced (testList "saga start once" [ reusedCorrelation false; reusedCorrelation true; sameSagaTwice ])

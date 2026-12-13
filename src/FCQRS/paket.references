@@ -6,8 +6,11 @@ Akka.Cluster.Tools
 Akka.Persistence.Sql
 Akka.Persistence.Query
 Akka.Streams
+Akka.Serialization.Hyperion
+Google.Protobuf
 Akkling.Streams
 Microsoft.Data.SQLite
+SQLitePCLRaw.bundle_e_sqlite3
 FSharp.Interop.Dynamic
 Microsoft.Extensions.Configuration
 Microsoft.Extensions.Hosting.Abstractions

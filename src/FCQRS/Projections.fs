@@ -194,7 +194,7 @@ type private Pass =
     { Targets: Map<string, int64>
       Full: bool
       Highest: int64
-      Read: DateTime }
+      Started: TimeSpan }
 
 // Captures each persistence ID's last sequence number and applies the events from each one's
 // position to that target, so a write that commits after later-numbered writes is applied on the
@@ -254,52 +254,47 @@ let private run (actor: IActor) (logger: ILogger) (settings: JournalSettings)
         let seconds = min 30.0 (Math.Pow(2.0, float (failures - 1)))
         TimeSpan.FromSeconds(seconds * (1.0 + Random.Shared.NextDouble() * 0.2))
 
-    // Most queries read only writes numbered above the highest number handled LateWriteWindow
-    // ago. Numbers are taken in time order, so a write that commits within the window is numbered
-    // above it. A full scan runs until one succeeds, once more a window later for writes already
-    // under way at start, and every FullScanInterval, which finds any write that committed later
-    // than the window. A query's number counts only once its pass has handled every event it found.
+    // A lower journal number can still be uncommitted when a pass observes a higher one.
+    // Advance the lower bound only after a successful pass that STARTED a full window
+    // after that observation. By then it has seen every write below the bound that
+    // committed within the window. Waiting alone (e.g. a long gap between polls) cannot
+    // establish this. Periodic full scans still pick up writes outside the window.
     let captureGate = obj ()
-    let mutable lastFullScan: DateTime option = None
-    let mutable startFollowUp = true
-    // (time of a query whose pass completed, highest number it read), oldest first.
-    let handled = Collections.Generic.List<DateTime * int64>()
+    let clock = Diagnostics.Stopwatch.StartNew()
+    let mutable lastFullScan: TimeSpan option = None
+    let mutable safeAfter: int64 option = None
+    let mutable highestSeen = 0L
+    // Passes can capture concurrently. Record new highs in completion order under the lock.
+    let pendingBounds = Collections.Generic.Queue<TimeSpan * int64>()
 
     let capture (token: CancellationToken) = task {
-        let now = DateTime.UtcNow
+        let started = clock.Elapsed
         let after =
             lock captureGate (fun () ->
                 match lastFullScan with
-                | None -> None
-                | Some full when now - full >= options.FullScanInterval -> None
-                | Some full when startFollowUp && now - full >= options.LateWriteWindow -> None
-                | Some _ ->
-                    let cutoff = now - options.LateWriteWindow
-                    match handled |> Seq.filter (fun (time, _) -> time <= cutoff) |> Seq.tryLast with
-                    | Some(_, highest) -> Some highest
-                    // Within a window of the first full scan: read everything above it.
-                    | None -> Some(snd handled[0]))
+                | Some full when started - full < options.FullScanInterval -> safeAfter
+                | _ -> None)
         let! targets, highest =
             match after with
             | None -> tracking.Journal.CaptureAll token
             | Some after -> tracking.Journal.CaptureSince after token
-        return { Targets = targets; Full = after.IsNone; Highest = highest; Read = DateTime.UtcNow }
+        return { Targets = targets; Full = after.IsNone; Highest = highest; Started = started }
     }
 
     let completed (pass: Pass) =
         lock captureGate (fun () ->
             if pass.Full then
-                if lastFullScan.IsSome then startFollowUp <- false
-                lastFullScan <- Some(max pass.Read (defaultArg lastFullScan pass.Read))
-            let index = handled.FindLastIndex(fun (time, _) -> time <= pass.Read) + 1
-            let before = if index > 0 then snd handled[index - 1] else 0L
-            handled.Insert(index, (pass.Read, max pass.Highest before))
-            for later in index + 1 .. handled.Count - 1 do
-                let time, highest = handled[later]
-                handled[later] <- (time, max highest pass.Highest)
-            // Keep the newest entry at least a window old, and everything after it.
-            let older = handled.FindLastIndex(fun (time, _) -> time <= DateTime.UtcNow - options.LateWriteWindow)
-            if older > 0 then handled.RemoveRange(0, older))
+                lastFullScan <- Some(max pass.Started (defaultArg lastFullScan pass.Started))
+            if options.Store.Dialect = ProjectionSqlDialect.Sqlite || pass.Highest = 0L then
+                // SQLite serializes writers. Zero is safe on every store.
+                safeAfter <- Some(max pass.Highest (defaultArg safeAfter 0L))
+            else
+                if pass.Highest > highestSeen then
+                    highestSeen <- pass.Highest
+                    pendingBounds.Enqueue(clock.Elapsed, pass.Highest)
+                let cutoff = pass.Started - options.LateWriteWindow
+                while pendingBounds.Count > 0 && fst (pendingBounds.Peek()) <= cutoff do
+                    safeAfter <- Some(snd (pendingBounds.Dequeue())))
 
     let envelopesRead = ref 0L
     let rowsListed = ref 0L

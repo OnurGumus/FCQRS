@@ -191,8 +191,37 @@ let private resendTest =
             // The first starting message goes unanswered, as when the saga restarts
             // before replying and loses the aggregate's reference.
             waitFor (fun () -> starts.Count >= 2) "the aggregate sent the starting message again"
+            let requests = starts.ToArray()
+            Expect.equal (snd requests[0]) (snd requests[1]) "resends belong to the same handshake"
             (snd (Seq.head starts)).Tell(continueMessage, untyped saga)
             Expect.isTrue (reply.Wait timeout) "the answer to the repeated message completes the handshake"
+        finally
+            api.Stop().Wait(TimeSpan.FromSeconds 30.0) |> ignore
+
+let private lateRepliesTest =
+    testCase "saga handshake: late readiness and refusal cannot answer a later start of the same saga"
+    <| fun _ ->
+        let api = boot "SagaLateReplies"
+        try
+            let entityId = "origin~Saga~shared"
+            let saga = makeSaga api.System "SameSaga" entityId |> untyped
+            let origins, starts = originator api [ "SameSaga", entityId ]
+            let cid = Fcqrs.newCid ()
+            let start () =
+                let reply = origins.Send cid (Fcqrs.aggregateId "origin") Begin (fun _ -> true) |> Async.StartAsTask
+                waitFor (fun () -> not starts.IsEmpty) "the aggregate requested a start"
+                reply, snd (Seq.head starts)
+            let first, previous = start ()
+            previous.Tell(continueMessage, saga)
+            Expect.isTrue (first.Wait timeout) "the first command completed"
+            starts.Clear()
+            let second, current = start ()
+            previous.Tell(continueMessage, saga)
+            previous.Tell(SagaStarter.Internal.Message.Refused, saga)
+            Expect.isFalse (second.Wait(TimeSpan.FromMilliseconds 300.0)) "neither stale reply completed the new handshake"
+            current.Tell(SagaStarter.Internal.Message.Refused, saga)
+            Expect.throwsT<SagaAlreadyStartedException> (fun () -> second.GetAwaiter().GetResult() |> ignore)
+                "only the current refusal reached the caller"
         finally
             api.Stop().Wait(TimeSpan.FromSeconds 30.0) |> ignore
 
@@ -263,6 +292,7 @@ let private userStashTest =
 type RelayCommand =
     | Ping of target: string
     | Pong
+    | PongAsync
 
 type RelayEvent =
     | Pinged of target: string
@@ -274,15 +304,15 @@ type PingState =
 
 type PongState = Seen
 
-let private senderTest =
-    testCase "saga handshake: an event that starts a saga still reaches the saga that commanded it"
+let private senderTest command =
+    testCase $"saga handshake: {command} starts a saga and still replies to the saga that commanded it"
     <| fun _ ->
-        let api = boot "SagaStartSender"
+        let api = boot $"SagaStartSender{command}"
         try
             let answered = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
             let pongStarted = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
             let relays =
-                Fcqrs.aggregate api
+                Fcqrs.aggregateWithEffects api
                     { Name = "Relay"
                       Initial = 0
                       Decide =
@@ -290,9 +320,11 @@ let private senderTest =
                             match command.CommandDetails with
                             | Ping target -> PersistEvent(Pinged target)
                             | Pong -> PersistEvent Ponged
+                            | PongAsync -> dispatch Pong
                       Fold = fun (_: Event<RelayEvent>) state -> state + 1
                       Snapshots = NoSnapshots
                       Passivation = PassivationPolicy.Default }
+                    (fun (result: RelayCommand) -> async { return result })
             // The ping saga asks another relay for a Pong and waits for its Ponged, which that
             // relay sends back to the saga that commanded it.
             let pings =
@@ -313,7 +345,7 @@ let private senderTest =
                       ApplySideEffects =
                         fun saga _ ->
                             match saga.State with
-                            | AwaitingPong target -> Stay, [ toAggregate relays.Factory target Pong ]
+                            | AwaitingPong target -> Stay, [ toAggregate relays.Factory target command ]
                             | Answered ->
                                 answered.TrySetResult() |> ignore
                                 StopSaga, []
@@ -417,7 +449,9 @@ let tests =
           duplicateRegistrationTest
           readinessBoundaryTest
           resendTest
+          lateRepliesTest
           userStashTest
-          senderTest
+          senderTest Pong
+          senderTest PongAsync
           continuationFixtureTest
           crossNodeTest ])

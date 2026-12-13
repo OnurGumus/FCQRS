@@ -43,20 +43,36 @@ module internal Internal =
         /// Set by handleEffect when the in-flight persist should be followed by
         /// an immediate snapshot (PersistAndSnapshot); cleared after saving.
         ManualSnapshotRequested: bool ref }
-    /// The self messages of one saga-start handshake, each carrying the handshake's id so a
+    /// Local messages of one saga-start handshake, each carrying the handshake's id so a
     /// signal left over from an earlier handshake is recognised and ignored.
     type SagaStartSignal =
         /// The application wired the saga start rules.
         | RulesWired of Guid
         /// Send the starting message again to the sagas that have not answered.
         | ResendStart of Guid
+        /// A reply received at this handshake's address, with the saga as sender.
+        | SagaReply of Guid * SagaStarter.Internal.Message
         /// The handshake ran out of time.
         | StartDeadline of Guid
         /// Every saga is ready. Put at the front of the mailbox with the command's sender,
         /// so the events are stored while that sender is current.
         | StartComplete of Guid
-        // Sent only to the aggregate itself, so it never crosses nodes.
+        // Sent by the aggregate or its local child.
         interface Akka.Actor.INoSerializationVerificationNeeded
+
+    // Continue and Refused carry no request ID. Give each handshake a fresh reply address,
+    // shared by its retries, so even an old reply already forwarded into the aggregate's
+    // mailbox can be distinguished from a reply to the next start of the same saga.
+    let private forwardSagaReplies handshake (aggregate: Akka.Actor.IActorRef) (inbox: Actor<obj>) =
+        let rec receive () = actor {
+            let! message = inbox.Receive()
+            match message with
+            | :? SagaStarter.Internal.Message as reply ->
+                aggregate.Tell(SagaReply(handshake, reply), untyped (inbox.Sender()))
+            | _ -> ()
+            return! receive ()
+        }
+        receive ()
 
     let private actorOfCell =
         typeof<Akka.Actor.ActorCell>.GetProperty("Actor", Reflection.BindingFlags.Instance ||| Reflection.BindingFlags.Public ||| Reflection.BindingFlags.NonPublic)
@@ -313,12 +329,18 @@ module internal Internal =
                 let resendEvery = max (TimeSpan.FromSeconds 1.0) (TimeSpan.FromTicks(sagaStartTimeout.Ticks / 6L))
                 let mutable resend: Akka.Actor.ICancelable | null = null
 
-                let start (saga: IEntityRef<obj>, payload) = saga <! SagaStarter.Internal.unboxx payload
+                let replies =
+                    spawnAnonymous mailbox.UntypedContext (props (forwardSagaReplies handshake self))
+                    |> untyped
+
+                let start (saga: IEntityRef<obj>, payload) =
+                    saga.Tell(SagaStarter.Internal.unboxx payload, replies)
 
                 let scheduleResend () =
                     resend <- Akka.Actor.SchedulerExtensions.ScheduleTellOnceCancelable(scheduler, resendEvery, self, ResendStart handshake, self)
 
-                let cancelTimers () =
+                let finish () =
+                    mailbox.UntypedContext.Stop replies
                     deadline.Cancel()
 
                     match resend with
@@ -341,7 +363,7 @@ module internal Internal =
 
                 // The command is refused: put back what arrived during the wait and the user's stash.
                 let abandon (sagaType: string) =
-                    cancelTimers ()
+                    finish ()
                     refuse sagaType originalSender
                     stash.UnstashAll()
                     stash.Prepend userStash
@@ -379,7 +401,7 @@ module internal Internal =
                         let! msg = mailbox.Receive()
 
                         match msg with
-                        | :? SagaStarter.Internal.Message as message ->
+                        | :? SagaStartSignal as (SagaReply(id, message)) when id = handshake ->
                             // Sharded entity paths end in <type>/<shard>/<entity>, and cluster
                             // sharding escapes both names.
                             let saga = untyped (mailbox.Sender())
@@ -429,7 +451,7 @@ module internal Internal =
 
                         match msg with
                         | :? SagaStartSignal as signal when signal = StartComplete handshake ->
-                            cancelTimers ()
+                            finish ()
                             return! persist <@> set state
                         | _ ->
                             // Unreachable: release put the complete signal at the front of the
@@ -1006,6 +1028,10 @@ module internal Internal =
                                     (sprintf "Aggregate '%s' used RunAsync without a registered effect runner" name)
                                     (exn "no effect runner")
                             | Some run ->
+                                // A saga commanding another entity gets the result directly via
+                                // the actor sender. The runner completes outside this actor turn.
+                                let self = untyped mailbox.Self
+                                let sender = untyped (mailbox.Sender())
                                 // Span the runner execution — the async side effect
                                 // (e.g. the oracle call) runs OFF the mailbox, so
                                 // without this the trace has a hole exactly where the
@@ -1071,8 +1097,8 @@ module internal Internal =
 
                                         match condition with
                                         | Some conditional ->
-                                            mailbox.Self <! box { conditional with Command = box selfCmd |> Unchecked.nonNull }
-                                        | None -> mailbox.Self <! box selfCmd),
+                                            self.Tell({ conditional with Command = box selfCmd |> Unchecked.nonNull }, sender)
+                                        | None -> self.Tell(selfCmd, sender)),
                                     (fun (ex: exn) ->
                                         match dispatchActivity with
                                         | null -> ()

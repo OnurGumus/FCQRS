@@ -149,9 +149,9 @@ Akka escapes an entity name in its persistence identities as `Uri.EscapeDataStri
 the same way. A name selects the persistence identities that start with the escaped name and `/`,
 which is how aggregates, sagas, and workflows are journaled. The projection's journal queries select
 those rows in SQL, so another aggregate's events or many workflow runs are not sent to the process
-or deserialized. They still cost the database a read. On SQLite and SQL Server, the full scan, which runs when the
-projection starts and then every five minutes by default, uses the journal's persistence-identity
-index and skips other entities' rows. The queries that find recent writes and list the next events read every
+or deserialized. They still cost the database a read. On SQLite and SQL Server,
+[full scans](catch-up-projections.html) use the journal's persistence-identity index and skip
+other entities' rows. The queries that find recent writes and list the next events read every
 row above their journal number, as without a filter: reading the index there would read the
 entity's whole history on each call. On PostgreSQL, the database reads other entities' rows in
 every query. The handler receives the named entities' events in journal order, as without a filter,
