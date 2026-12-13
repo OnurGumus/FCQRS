@@ -10,7 +10,7 @@
             "justMyCode": false,
             "request": "launch",
             "console": "integratedTerminal",
-            "program": "${workspaceFolder}/saga_sample/bin/Debug/net10.0/saga_sample.dll",
+            "program": "${workspaceFolder}/saga_sample/bin/Debug/net11.0/saga_sample.dll",
         }
 
     ]

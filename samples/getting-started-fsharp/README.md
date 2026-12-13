@@ -2,7 +2,7 @@
 
 # Build the document store with F#
 
-From the repository root, using the .NET 10 SDK selected by `global.json`:
+From the repository root, with the .NET 11 SDK that `global.json` selects and the .NET 10 runtime:
 
 ```text
 dotnet run --project samples/getting-started-fsharp

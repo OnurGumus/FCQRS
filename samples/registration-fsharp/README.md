@@ -1,6 +1,6 @@
 # Register a user (F#)
 
-With .NET 10 installed, from this folder:
+With the .NET 10 runtime and the .NET 11 SDK that the repository's `global.json` selects, from this folder:
 
 ```text
 dotnet run

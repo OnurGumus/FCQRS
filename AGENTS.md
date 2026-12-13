@@ -4,7 +4,10 @@ FCQRS is an F# framework for event-sourced CQRS applications on Akka.NET. It exp
 for aggregates, projections, sagas, correlation subscriptions, persistence, snapshots, and cluster
 sharding.
 
-The repository targets .NET 10. Use the SDK selected by `global.json`.
+The repository builds with the .NET 11 SDK that `global.json` selects. The published libraries target
+`net10.0`, so .NET 10 and .NET 11 applications can use them; keep them there and use no .NET 11 API in
+them. Tests and samples target `net11.0`, except the getting-started and registration samples, which
+run the libraries on .NET 10. The F# analyzer targets `net10.0` because its host loads it.
 
 ## Documentation goal
 

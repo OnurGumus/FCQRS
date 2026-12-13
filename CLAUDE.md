@@ -4,7 +4,10 @@ FCQRS is an F# framework for event-sourced CQRS applications on Akka.NET. It exp
 for aggregates, projections, sagas, correlation subscriptions, persistence, snapshots, and cluster
 sharding.
 
-The repository targets .NET 10. Use the SDK selected by `global.json`.
+The repository builds with the .NET 11 SDK that `global.json` selects. The published libraries target
+`net10.0`, so .NET 10 and .NET 11 applications can use them; keep them there and use no .NET 11 API in
+them. Tests and samples target `net11.0`, except the getting-started and registration samples, which
+run the libraries on .NET 10. The F# analyzer targets `net10.0` because its host loads it.
 
 ## Documentation goal
 
@@ -348,7 +351,7 @@ Keep these distinctions intact in code comments and documentation.
   the C# API with its async method builder, `Testing.fs` the in-memory `WorkflowTest`,
   `Streams.fs` the Akka.Streams flows, and `Schedules.fs` the schedule rules, the schedule
   aggregate, and the dispatcher that starts runs and keeps its index in a table.
-- `samples/workflows/`: the quote workflow in F# and C# on .NET 10, with project references. The
+- `samples/workflows/`: the quote workflow in F# and C# on .NET 11, with project references. The
   workflow task guide quotes it.
 - `samples/workflows/fsharp-tests/` and `samples/workflows/csharp-tests/`: Expecto and xUnit tests
   of the quote workflow with `WorkflowTest`, linking the sample's workflow file. The workflow test

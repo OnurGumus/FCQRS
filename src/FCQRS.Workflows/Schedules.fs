@@ -672,10 +672,8 @@ module internal ScheduleIndex =
         let finished = next.DeletedAt.IsSome && next.Last |> Option.forall _.Started
         if finished || next.Spec.IsNone then None else Some next
 
-    let private text (value: string) : JsonNode =
-        match JsonValue.Create value with
-        | null -> raise (ArgumentNullException(nameof value, "An index entry holds no null text."))
-        | node -> node
+    // A non-null string gives a non-null node: JsonValue.Create declares NotNullIfNotNull.
+    let private text (value: string) : JsonNode = JsonValue.Create value
 
     let private time (value: DateTime) = text (DateTime.SpecifyKind(value, DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture))
     let private optional (write: 'T -> JsonNode) (value: 'T option) : JsonNode | null = value |> Option.map write |> Option.toObj

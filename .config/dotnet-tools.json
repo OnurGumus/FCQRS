@@ -3,7 +3,7 @@
   "isRoot": true,
   "tools": {
     "paket": {
-      "version": "10.0.0-alpha011",
+      "version": "12.0.0",
       "commands": [
         "paket"
       ],
@@ -17,7 +17,7 @@
       "rollForward": false
     },
     "dotnet-ilverify": {
-      "version": "10.0.14",
+      "version": "11.0.0",
       "commands": [
         "ilverify"
       ],
